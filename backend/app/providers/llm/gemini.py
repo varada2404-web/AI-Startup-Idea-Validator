@@ -43,7 +43,7 @@ class GeminiIdeaUnderstandingProvider:
         self._client = client
         self._sync_client: Any | None = None
         self._prompt = PROMPT_PATH.read_text(encoding="utf-8")
-        prompt_hash = hashlib.sha256(self._prompt.encode("utf-8")).hexdigest()
+        prompt_hash = hashlib.sha256(PROMPT_PATH.read_bytes()).hexdigest()
         self.provenance = ProviderRunProvenance(
             provider="gemini",
             model_identifier=config.gemini_model,
@@ -85,8 +85,10 @@ class GeminiIdeaUnderstandingProvider:
             )
         brief = self._parse_response(response)
         self._validate_request_provenance(brief, request)
-        # Search scope is controlled by the deterministic planner and original idea terms.
-        brief.search_keywords = extract_keywords(request.idea)
+        # Keep Gemini's keywords if it produced meaningful ones; fall back to
+        # the deterministic extractor only when the model returned none.
+        if not brief.search_keywords:
+            brief.search_keywords = extract_keywords(request.idea)
         brief.interpretation_mode = "gemini_live"
         return brief
 

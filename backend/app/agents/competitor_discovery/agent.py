@@ -2,21 +2,29 @@
 Competitor Discovery and Comparison Agent (Milestone 2)
 ---------------------------------------------------------
 Part of: AI-Based Startup Idea Validator with Market Analysis Assistance
-Author: Varada
 
 Discovers existing players in the market for a startup idea, compares their
-offerings, and identifies gaps — using the existing SearchProvider interface
-so it works in both demo (mock) and live (Tavily) modes.
+offerings, and identifies gaps.
+
+In LIVE mode: Tavily retrieves real web snippets; Gemini reasons over them to
+produce structured competitor profiles, gap analysis, and a summary.
+
+In DEMO mode: MockSearchProvider returns placeholder results and rule-based
+helpers extract a minimal structure (no network calls, no LLM calls).
 """
 
 from datetime import datetime
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 from app.agents.competitor_discovery.schemas import CompetitorProfile, CompetitorReport
 from app.providers.search.base import SearchProvider
 
+if TYPE_CHECKING:
+    from app.providers.llm.competitor_analysis import GeminiCompetitorAnalysisProvider
+
 # ---------------------------------------------------------------------------
-# Query templates — no hardcoded years; use {year} placeholder
+# Query templates
 # ---------------------------------------------------------------------------
 
 COMPETITOR_QUERY_TEMPLATES: list[tuple[str, str]] = [
@@ -41,28 +49,38 @@ def _build_queries(idea: str) -> list[tuple[str, str]]:
 # Agent
 # ---------------------------------------------------------------------------
 
+
 class CompetitorDiscoveryAgent:
     """
     Discovers competitors and compares their offerings for a given startup idea.
 
-    Uses the existing SearchProvider interface — works with MockSearchProvider
-    in demo mode and TavilyProvider in live mode.
+    In live mode an LLM provider is required so that Gemini can reason over
+    the raw Tavily search snippets to produce structured output.  In demo mode
+    the llm_provider argument is ignored and rule-based helpers are used.
 
-    Usage:
-        agent = CompetitorDiscoveryAgent(search_provider=provider)
+    Usage (live):
+        agent = CompetitorDiscoveryAgent(search_provider=tavily, llm_provider=gemini_competitor)
+        report = await agent.run("AI resume screener for HR teams")
+
+    Usage (demo):
+        agent = CompetitorDiscoveryAgent(search_provider=mock_provider)
         report = await agent.run("AI resume screener for HR teams")
     """
 
-    def __init__(self, search_provider: SearchProvider) -> None:
-        self._provider = search_provider
+    def __init__(
+        self,
+        search_provider: SearchProvider,
+        llm_provider: "GeminiCompetitorAnalysisProvider | None" = None,
+    ) -> None:
+        self._search = search_provider
+        self._llm = llm_provider
 
-    async def run(self, idea: str, max_results: int = 5) -> CompetitorReport:  # noqa: ARG002
+    async def run(self, idea: str) -> CompetitorReport:
         """
         Run competitor discovery for the given startup idea.
 
         Args:
             idea: Plain-text startup idea description.
-            max_results: Unused directly — controlled by provider config.
 
         Returns:
             CompetitorReport with competitors, gap analysis, and summary.
@@ -74,7 +92,7 @@ class CompetitorDiscoveryAgent:
 
         for query_str, category in queries:
             try:
-                results = await self._provider.search(
+                results = await self._search.search(
                     query=query_str,
                     category=category,  # type: ignore[arg-type]
                     round_number=1,
@@ -84,12 +102,78 @@ class CompetitorDiscoveryAgent:
             except Exception as exc:  # noqa: BLE001
                 errors.append(f"Query failed '{query_str}': {exc}")
 
-        competitor_results = [
-            r for r in all_results if r.category == "direct_competitors"
+        # In live mode, hand all snippets to Gemini for analysis.
+        if self._llm is not None and all_results:
+            try:
+                return await self._run_llm_analysis(idea, all_results, queries_used, errors)
+            except Exception as exc:  # noqa: BLE001
+                # If the LLM call fails, record the error and fall through to
+                # rule-based extraction so the endpoint still returns something.
+                errors.append(f"LLM analysis failed, falling back to rule-based: {exc}")
+
+        # Demo mode (or LLM fallback): rule-based extraction.
+        return self._run_rule_based(idea, all_results, queries_used, errors)
+
+    # ------------------------------------------------------------------
+    # LLM-based path (live mode)
+    # ------------------------------------------------------------------
+
+    async def _run_llm_analysis(
+        self,
+        idea: str,
+        all_results: list,
+        queries_used: list[str],
+        errors: list[str],
+    ) -> CompetitorReport:
+        """Pass search snippets to Gemini and map its output to CompetitorReport."""
+        snippets = [
+            {
+                "query": r.query,
+                "title": r.title or "",
+                "url": r.url,
+                "text": r.text or "",
+            }
+            for r in all_results
         ]
-        negative_results = [
-            r for r in all_results if r.category == "negative_evidence"
+
+        analysis = await self._llm.analyse(idea, snippets)  # type: ignore[union-attr]
+
+        competitors = [
+            CompetitorProfile(
+                name=c.name,
+                url=c.url,
+                domain=_extract_domain(c.url),
+                description=c.description,
+                source_urls=[c.url] if c.url else [],
+                offerings=c.offerings,
+                strengths=c.strengths,
+                weaknesses=c.weaknesses,
+            )
+            for c in analysis.competitors
         ]
+
+        return CompetitorReport(
+            idea=idea,
+            competitors=competitors,
+            gap_analysis=analysis.gap_analysis,
+            summary=analysis.summary,
+            search_queries_used=queries_used,
+            errors=errors,
+        )
+
+    # ------------------------------------------------------------------
+    # Rule-based path (demo mode / LLM fallback)
+    # ------------------------------------------------------------------
+
+    def _run_rule_based(
+        self,
+        idea: str,
+        all_results: list,
+        queries_used: list[str],
+        errors: list[str],
+    ) -> CompetitorReport:
+        competitor_results = [r for r in all_results if r.category == "direct_competitors"]
+        negative_results = [r for r in all_results if r.category == "negative_evidence"]
 
         competitors = _build_competitor_profiles(competitor_results)
         gap_analysis = _extract_gaps(negative_results)
@@ -106,11 +190,11 @@ class CompetitorDiscoveryAgent:
 
 
 # ---------------------------------------------------------------------------
-# Internal helpers
+# Rule-based helpers (demo mode only)
 # ---------------------------------------------------------------------------
 
+
 def _extract_domain(url: str) -> str:
-    """Extract hostname from URL, stripping www. prefix."""
     try:
         hostname = urlsplit(url).hostname or ""
         return hostname.removeprefix("www.")
@@ -118,20 +202,12 @@ def _extract_domain(url: str) -> str:
         return ""
 
 
-def _build_competitor_profiles(
-    results: list,
-) -> list[CompetitorProfile]:
-    """
-    Group search results by domain and build one CompetitorProfile per domain.
-    Deduplicates multiple results from the same domain into one profile.
-    """
+def _build_competitor_profiles(results: list) -> list[CompetitorProfile]:
     domain_map: dict[str, CompetitorProfile] = {}
-
     for result in results:
         domain = _extract_domain(result.url)
         if not domain:
             continue
-
         if domain not in domain_map:
             domain_map[domain] = CompetitorProfile(
                 name=result.title or domain,
@@ -144,22 +220,16 @@ def _build_competitor_profiles(
                 weaknesses=[],
             )
         else:
-            # Merge additional URLs from same domain
             profile = domain_map[domain]
             if result.url not in profile.source_urls:
                 profile.source_urls.append(result.url)
-            # Accumulate offerings from additional pages
             new_offerings = _extract_offerings(result.text or "")
             existing = set(profile.offerings)
-            profile.offerings.extend(
-                o for o in new_offerings if o not in existing
-            )
-
+            profile.offerings.extend(o for o in new_offerings if o not in existing)
     return list(domain_map.values())
 
 
 def _extract_offerings(text: str) -> list[str]:
-    """Extract brief feature/offering sentences from result text."""
     if not text:
         return []
     sentences = [s.strip() for s in text.split(".") if len(s.strip()) > 20]
@@ -167,29 +237,23 @@ def _extract_offerings(text: str) -> list[str]:
 
 
 def _extract_strengths(text: str) -> list[str]:
-    """Extract strength signals from text based on positive keywords."""
     if not text:
         return []
-    strength_keywords = ["offers", "provides", "features", "supports", "integrates", "includes"]
+    keywords = ["offers", "provides", "features", "supports", "integrates", "includes"]
     sentences = [s.strip() for s in text.split(".") if s.strip()]
-    return [
-        s for s in sentences
-        if any(kw in s.lower() for kw in strength_keywords)
-    ][:2]
+    return [s for s in sentences if any(kw in s.lower() for kw in keywords)][:2]
 
 
 def _extract_gaps(negative_results: list) -> list[str]:
-    """Extract gap signals from negative evidence results."""
     gaps: list[str] = []
-    gap_keywords = [
+    keywords = [
         "expensive", "difficult", "no integration", "missing", "lack",
         "fail", "complaint", "limitation", "not support", "doesn't", "poor",
     ]
     for result in negative_results:
         text = result.text or ""
-        sentences = [s.strip() for s in text.split(".") if s.strip()]
-        for sentence in sentences:
-            if any(kw in sentence.lower() for kw in gap_keywords):
+        for sentence in [s.strip() for s in text.split(".") if s.strip()]:
+            if any(kw in sentence.lower() for kw in keywords):
                 gaps.append(sentence)
     return gaps[:5]
 
@@ -199,21 +263,15 @@ def _build_summary(
     competitors: list[CompetitorProfile],
     gap_analysis: list[str],
 ) -> str:
-    """Build a human-readable summary of the competitive landscape."""
     if not competitors:
         return (
             f"No direct competitors found for '{idea}'. "
             "This may indicate an emerging market or a very niche segment."
         )
-
     names = ", ".join(c.name for c in competitors[:5])
     gap_text = (
         f" Key gaps identified: {gap_analysis[0]}."
         if gap_analysis
         else " No clear gaps identified from available data."
     )
-
-    return (
-        f"Found {len(competitors)} competitor(s) for '{idea}': {names}."
-        f"{gap_text}"
-    )
+    return f"Found {len(competitors)} competitor(s) for '{idea}': {names}.{gap_text}"

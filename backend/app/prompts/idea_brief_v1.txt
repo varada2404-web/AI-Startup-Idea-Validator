@@ -18,5 +18,10 @@ and information that needs founder confirmation in missing_info.
 Return exactly five testable hypotheses, one for each required kind: demand,
 willingness_to_pay, competition, feasibility, and timing. Give the two highest-risk
 hypotheses critical=true and the other three critical=false. Every status must be unknown;
-Agent 1 does not assess hypotheses. Do not expand the research scope. Search keywords
-will be derived from the original idea by deterministic application code.
+Agent 1 does not assess hypotheses. Do not expand the research scope.
+
+For search_keywords: return 4 to 6 specific, concrete keyword phrases a researcher would
+type into a search engine to investigate this idea — covering the problem domain, the
+target user, and the solution space. These keywords will be used as-is to build live web
+search queries, so make them precise and informative. Do not use generic words like
+"startup", "idea", "app", or "platform" alone.

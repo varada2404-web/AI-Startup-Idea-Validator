@@ -112,7 +112,9 @@ def test_success_uses_one_structured_call_and_validates_output() -> None:
         "timing",
     }
     assert {hypothesis.status for hypothesis in brief.hypotheses} == {"unknown"}
-    assert brief.search_keywords != valid_output(idea)["search_keywords"]
+    # In live mode the LLM's own search_keywords are preserved (not overwritten
+    # by the deterministic extractor), so the brief carries what Gemini returned.
+    assert brief.search_keywords == valid_output(idea)["search_keywords"]
     assert provider.provenance.model_identifier == "model-test-only"
     assert provider.provenance.prompt_version == PROMPT_VERSION
     from app.providers.llm.gemini import PROMPT_PATH
