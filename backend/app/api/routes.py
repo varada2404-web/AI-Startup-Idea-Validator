@@ -36,10 +36,23 @@ async def discover_competitors(
 ) -> CompetitorReport:
     """
     Competitor Discovery and Comparison Agent (Milestone 2).
-    Returns existing players, their offerings, and identified market gaps.
+
+    In live mode, Tavily retrieves real web snippets and Gemini reasons over
+    them to produce structured competitor profiles, gap analysis, and a summary.
+    In demo mode, mock search results are processed with rule-based helpers.
     """
-    provider = request.app.state.pipeline_runner.provider
-    agent = CompetitorDiscoveryAgent(search_provider=provider)
+    config = request.app.state.config
+    search_provider = request.app.state.pipeline_runner.provider
+
+    llm_provider = None
+    if config.mode == "live":
+        from app.providers.llm.competitor_analysis import GeminiCompetitorAnalysisProvider
+        llm_provider = GeminiCompetitorAnalysisProvider(config)
+
+    agent = CompetitorDiscoveryAgent(
+        search_provider=search_provider,
+        llm_provider=llm_provider,
+    )
     try:
         return await agent.run(payload.idea)
     except Exception as exc:
