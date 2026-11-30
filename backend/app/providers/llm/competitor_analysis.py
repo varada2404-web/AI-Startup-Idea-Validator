@@ -184,7 +184,9 @@ class GeminiCompetitorAnalysisProvider:
                 "authentication_failed", "Gemini authentication failed. Check server settings."
             )
         if status == 429 or "RESOURCE_EXHAUSTED" in status_text:
-            return self._failure("rate_limited", "Gemini rate limit reached. Try again later.", True)
+            return self._failure(
+                "rate_limited", "Gemini rate limit reached. Try again later.", True
+            )
         if any("timeout" in n for n in type_names):
             return self._failure("timeout", "Gemini request timed out. Try again later.", True)
         if isinstance(exc, OSError) or any(
