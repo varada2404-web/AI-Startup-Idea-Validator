@@ -1,1 +1,1 @@
-"""Application package skeleton; behavior is not implemented in Phase 1."""
+"""AI Startup Idea Validator backend package."""

@@ -1,53 +1,59 @@
-# AI Startup Idea Validator
+# PitchCheck
 
-An evidence-first startup idea validation project. The approved architecture defines six sequential agents. M1 implements Agent 1 only. DEMO mode uses deterministic mock providers; explicit LIVE mode uses Gemini for idea interpretation and Tavily for web search and selective extraction.
+PitchCheck turns a startup idea into a structured research brief using Agent 1. The FastAPI application serves the web frontend and API from the same origin.
 
-## Project status
+## Agent 1
 
-The M1 flow provides idea submission, a structured idea brief, five unassessed hypotheses, deterministic seven-category query planning, bounded two-round research, URL deduplication, selective page extraction, SQLite run storage, progress polling, and a browser results dashboard. LIVE sources preserve search snippets separately from extracted text and include retrieval provenance. Search or extraction errors are reported without fabricated sources. No market sizing, competitor conclusions, SWOT, MVP recommendations, full evidence verification, or verdict are produced.
+The frontend submits ideas to `POST /api/v1/agent1/run` with this JSON body:
 
-Revision 3 of the architecture document is the project source of truth. Its original copy is kept at [`docs/architecture/AI-Startup-Idea-Validator-Revision-3.pdf`](docs/architecture/AI-Startup-Idea-Validator-Revision-3.pdf).
-
-## Run locally
-
-Requires Python 3.11 or newer. From PowerShell at the repository root:
-
-```powershell
-.\.venv\Scripts\Activate.ps1
-python -m pip install "fastapi>=0.115,<1" "google-genai>=1.0,<2" "pydantic>=2,<3" "uvicorn>=0.32,<1" "httpx>=0.27,<1" "pytest>=8,<10" "ruff>=0.11,<1"
+```json
+{
+  "idea": "A detailed description of the startup idea, at least 20 characters long.",
+  "target_geography": "India"
+}
 ```
 
-Start the application in one terminal:
+Both fields are required. The backend uses Gemini as its primary model provider and Groq as an automatic fallback for idea analysis and research planning. Tavily executes the generated search plan. A deterministic packager groups retrieved sources by research category and reports metadata presence; it does not label evidence as supporting or contradicting a claim.
+
+The response contains `idea_brief`, `research_plan`, `search_report`, `evidence_package`, and `execution_metadata`. See [the Agent 1 API contract](docs/agent1-api-contract.md) for the field structure.
+
+## Configuration
+
+Copy `backend/.env.example` to `backend/.env`, then set valid credentials for:
+
+- `GEMINI_API_KEY`
+- `GROQ_API_KEY`
+- `TAVILY_API_KEY`
+
+The model, timeout, search-depth, and result-count settings in the example have defaults. Set `CORS_ALLOWED_ORIGINS` to a comma-separated list only when hosting the frontend on a different origin. Do not commit `.env` files or real credentials. The root `.env.example` mirrors the backend example for convenience.
+
+## Install and run locally
+
+Requires Python 3.10 or newer. From the repository root in PowerShell:
 
 ```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -e ".[dev]"
 uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000
 ```
 
-Open <http://127.0.0.1:8000>. FastAPI serves the HTML, CSS, and JavaScript frontend from the same local process as the API. The default local database is `backend/data/demo_runs.sqlite3` (ignored by Git). `VALIDATOR_DB_PATH` can override its location. No API keys or external service access are required.
+Open <http://127.0.0.1:8000>. FastAPI serves the landing page, CSS, and JavaScript. JSON clients requesting `GET /` continue to receive the API health message. The structured health endpoint is `GET /api/v1/health`; interactive API documentation is at `/docs`.
 
-The API is available under `http://127.0.0.1:8000/api/v1`; interactive docs are at `/docs`. DEMO is the default. To use LIVE mode, configure `VALIDATOR_MODE=live`, `GEMINI_API_KEY`, `GEMINI_MODEL`, and `TAVILY_API_KEY` in the server environment. `.env.example` lists provider timeouts, retry policy, query/result/extraction bounds, and source text limits. The application does not load `.env` automatically. LIVE mode makes external provider requests only when a validation is submitted; tests use mocked responses and make no provider requests.
+## Checks
 
-## Tests and lint
+Run the configured lint and non-live test suite from the repository root:
 
 ```powershell
-python -m ruff check .
-python -m pytest
+ruff check .
+python -m pytest -q
 ```
 
-Tests use the real FastAPI app and deterministic mock provider. The API exposes:
+Live provider tests are opt-in and require working credentials and outbound access:
 
-- `GET /api/v1/health`
-- `POST /api/v1/validations` (returns `202` with a `run_id`)
-- `GET /api/v1/validations/{run_id}` (poll run state and results)
+```powershell
+$env:RUN_LIVE_API_TESTS = "1"
+python -m pytest -m live -q
+```
 
-## Scope and decisions
-
-- Preserve the six-agent architecture; Agent 1 is the only agent in M1.
-- Use a plain asynchronous Python runner as the default. LangGraph is only a technical-spike candidate.
-- Start with HTML, CSS, and JavaScript ES modules. Do not add React or Vite without approval.
-- M1's evidence work is limited to source storage, provenance, quote-location utilities, and reference-integrity foundations. Full evidence verification stays in M2 unless the scope is explicitly revised.
-- DEMO remains the default and uses mock providers and synthetic startup ideas. Automated tests use injected provider responses; no paid API calls are made.
-- The M1 estimate remains unresolved: the architecture lists roughly 10 hours per milestone (per-person versus per-team needs confirmation) and separately estimates 49 hours for M1 core tasks.
-- Interrupted runs must not be described as automatically recoverable unless that behavior is implemented and tested.
-
-See [`docs/decisions/`](docs/decisions/) for the initial architecture decision records.
+The default test suite uses mocked providers. Only Agent 1 is implemented in this milestone; later agents and a final startup verdict are outside the current scope.

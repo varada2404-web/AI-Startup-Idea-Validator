@@ -1,5 +1,4 @@
-"""Unified Agent 1 orchestrator: IdeaAnalyzer -> QueryPlanner -> SearchExecutor."""
-"""Unified Agent 1 orchestrator: IdeaAnalyzer -> QueryPlanner -> SearchExecutor -> EvidencePackager."""
+"""Unified Agent 1 orchestration from idea analysis through evidence packaging."""
 
 from __future__ import annotations
 
@@ -83,7 +82,6 @@ class Agent1Runner:
         return plan, meta
 
     def run(self, startup_input: StartupIdeaInput) -> Agent1RunResponse:
-        """Execute Steps 1-4 in strict order and return the validated Agent1RunResponse."""
         """Execute Steps 1-5 in strict order and return the validated Agent1RunResponse."""
         if not isinstance(startup_input, StartupIdeaInput):
             raise TypeError("startup_input must be a StartupIdeaInput instance.")
@@ -108,7 +106,6 @@ class Agent1Runner:
                 http_status=504 if all_timeouts else 503,
             )
 
-        # Step 4: Combine all outputs and independent per-step metadata
         # Step 4: Deterministic Evidence Packaging (no LLM calls)
         evidence_package = self._evidence_packager.package(search_report)
 

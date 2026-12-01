@@ -1,1 +1,1 @@
-"""Agent package skeleton for the six-agent architecture."""
+"""Agents package for the six-agent startup validation architecture."""
