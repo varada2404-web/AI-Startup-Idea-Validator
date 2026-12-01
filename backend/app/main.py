@@ -497,14 +497,14 @@ def create_app(db_path: Path | None = None, config=None) -> FastAPI:
     combined = create_staging_app(db_path=db_path, config=config)
 
     async def merged_http_error(request: Request, exc: HTTPException):
-        if request.url.path.startswith(("/api/v1/ideas", "/api/v1/agent1/")):
+        if request.url.path.startswith(("/api/v1/ideas", "/api/v1/agent1/", "/api/search")):
             return await http_exception_handler(request, exc)
         from app.core.errors import http_error_handler
 
         return await http_error_handler(request, exc)
 
     async def merged_validation_error(request: Request, exc: RequestValidationError):
-        if request.url.path.startswith(("/api/v1/ideas", "/api/v1/agent1/")):
+        if request.url.path.startswith(("/api/v1/ideas", "/api/v1/agent1/", "/api/search")):
             return await request_validation_exception_handler(request, exc)
         from app.core.errors import validation_error_handler
 

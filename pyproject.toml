@@ -35,13 +35,13 @@ dev = [
 [tool.ruff]
 line-length = 100
 target-version = "py311"
-src = ["backend", "backend/app", "tests"]
+src = ["backend", "backend/app", "backend/tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP"]
 
 [tool.pytest.ini_options]
-testpaths = ["backend/tests", "tests"]
+testpaths = ["backend/tests"]
 pythonpath = ["backend"]
 addopts = "-ra"
 markers = [

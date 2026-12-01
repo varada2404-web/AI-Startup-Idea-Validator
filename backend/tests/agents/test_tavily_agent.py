@@ -8,7 +8,8 @@ from datetime import datetime
 from unittest.mock import MagicMock, patch
 
 import pytest
-from agent.tavily_search_agent import SearchError, TavilySearchAgent
+
+from app.agents.web_search.legacy_tavily_agent import SearchError, TavilySearchAgent
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -62,7 +63,7 @@ class TestAgentInitialization:
 
     def test_client_initialized_with_explicit_key(self):
         """Client initializes when api_key is passed explicitly."""
-        with patch("agent.tavily_search_agent.TavilyClient") as MockClient:
+        with patch("app.agents.web_search.legacy_tavily_agent.TavilyClient") as MockClient:
             a = TavilySearchAgent(api_key="tvly-test-key")
             _ = a.client
             MockClient.assert_called_once_with(api_key="tvly-test-key")
@@ -70,7 +71,7 @@ class TestAgentInitialization:
     def test_client_initialized_from_env(self, monkeypatch):
         """Client initializes from TAVILY_API_KEY env var."""
         monkeypatch.setenv("TAVILY_API_KEY", "tvly-env-key")
-        with patch("agent.tavily_search_agent.TavilyClient") as MockClient:
+        with patch("app.agents.web_search.legacy_tavily_agent.TavilyClient") as MockClient:
             a = TavilySearchAgent()
             _ = a.client
             MockClient.assert_called_once_with(api_key="tvly-env-key")
@@ -78,7 +79,7 @@ class TestAgentInitialization:
     def test_client_is_lazy(self, monkeypatch):
         """TavilyClient should NOT be created at __init__ time."""
         monkeypatch.delenv("TAVILY_API_KEY", raising=False)
-        with patch("agent.tavily_search_agent.TavilyClient") as MockClient:
+        with patch("app.agents.web_search.legacy_tavily_agent.TavilyClient") as MockClient:
             TavilySearchAgent()  # should not raise or call TavilyClient
             MockClient.assert_not_called()
 
@@ -90,7 +91,7 @@ class TestAgentInitialization:
 class TestQueryTemplates:
     def test_no_hardcoded_year_in_templates(self):
         """Query templates must not contain any hardcoded year (e.g. 2024)."""
-        from agent.tavily_search_agent import SEARCH_QUERIES_TEMPLATE
+        from app.agents.web_search.legacy_tavily_agent import SEARCH_QUERIES_TEMPLATE
         for template in SEARCH_QUERIES_TEMPLATE:
             assert "2024" not in template, (
                 f"Hardcoded year found in template: '{template}'"

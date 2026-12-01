@@ -7,8 +7,8 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
-from app.agents.competitor_discovery import CompetitorDiscoveryAgent
-from app.agents.competitor_discovery.schemas import CompetitorReport
+from app.agents.competitor_analysis import CompetitorDiscoveryAgent
+from app.agents.competitor_analysis.schemas import CompetitorReport
 from app.pipeline.runner import PIPELINE_STAGES, PipelineRunner
 from app.pipeline.store import RunStore
 from app.schemas.contracts import (

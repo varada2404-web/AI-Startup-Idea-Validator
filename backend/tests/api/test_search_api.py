@@ -7,11 +7,11 @@ Run with:  pytest tests/ -v
 from unittest.mock import MagicMock
 
 import pytest
-from agent.tavily_search_agent import SearchError, TavilySearchAgent
-from api.search_router import _get_agent, get_agent
 from fastapi.testclient import TestClient
 
-from main import app
+from app.agents.web_search.legacy_tavily_agent import SearchError, TavilySearchAgent
+from app.api.legacy_search import _get_agent, get_agent
+from app.main import app
 
 MOCK_RUN_RESULT = {
     "idea": "AI resume screener",

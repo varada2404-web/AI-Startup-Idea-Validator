@@ -1,4 +1,4 @@
-"""Async Tavily Search and Extract adapter using the official REST API."""
+﻿"""Async Tavily Search and Extract adapter using the official REST API."""
 
 import asyncio
 import email.utils
@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from app.core.config import ApplicationConfig
+from app.config.settings import ApplicationConfig
 from app.providers.llm.errors import ProviderFailure
 from app.providers.search.base import ExtractionResult, SearchResult
 from app.schemas.contracts import ProviderError, ResearchCategory

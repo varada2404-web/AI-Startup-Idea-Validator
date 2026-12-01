@@ -1,4 +1,4 @@
-"""Network-free Tavily mapping, failure, limit, and pipeline tests."""
+﻿"""Network-free Tavily mapping, failure, limit, and pipeline tests."""
 
 import asyncio
 import json
@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 import httpx
 import pytest
 
-from app.core.config import ApplicationConfig
+from app.config.settings import ApplicationConfig
 from app.pipeline.runner import PipelineRunner
 from app.pipeline.store import RunStore
 from app.providers.llm.errors import ProviderFailure

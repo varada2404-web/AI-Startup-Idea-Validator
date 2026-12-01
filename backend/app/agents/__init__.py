@@ -1,1 +1,1 @@
-"""Agents package for the six-agent startup validation architecture."""
+"""Agent implementations for startup validation."""

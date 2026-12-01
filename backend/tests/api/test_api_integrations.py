@@ -119,6 +119,8 @@ def _run_tavily_market_search(api_key: str, query: str) -> list[TavilySearchResu
 
 def test_mocked_env_loading(tmp_path, monkeypatch):
     """Verify dotenv loads required keys from a .env file."""
+    # The suite may disable automatic dotenv loading to protect local credentials.
+    monkeypatch.delenv("PYTHON_DOTENV_DISABLED", raising=False)
     env_file = tmp_path / ".env"
     env_file.write_text(
         "GEMINI_API_KEY=mock-gemini\n"

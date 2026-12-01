@@ -8,10 +8,10 @@ from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from app.providers.search.base import SearchResult
 
-from app.agents.competitor_discovery import CompetitorDiscoveryAgent
-from app.agents.competitor_discovery.schemas import CompetitorReport
+from app.agents.competitor_analysis import CompetitorDiscoveryAgent
+from app.agents.competitor_analysis.schemas import CompetitorReport
+from app.providers.search.base import SearchResult
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -77,14 +77,14 @@ def agent(mock_provider):
 class TestQueryGeneration:
     def test_no_hardcoded_year_in_templates(self):
         """Query templates must not contain hardcoded years."""
-        from app.agents.competitor_discovery.agent import COMPETITOR_QUERY_TEMPLATES
+        from app.agents.competitor_analysis.agent import COMPETITOR_QUERY_TEMPLATES
         for template, _ in COMPETITOR_QUERY_TEMPLATES:
             assert "2024" not in template, f"Hardcoded year in: '{template}'"
             assert "2023" not in template, f"Hardcoded year in: '{template}'"
 
     def test_queries_contain_idea(self):
         """All generated queries must contain the startup idea."""
-        from app.agents.competitor_discovery.agent import _build_queries
+        from app.agents.competitor_analysis.agent import _build_queries
         idea = "AI resume screener"
         queries = _build_queries(idea)
         for query, _ in queries:
@@ -92,7 +92,7 @@ class TestQueryGeneration:
 
     def test_generates_correct_number_of_queries(self):
         """Should generate one query per template."""
-        from app.agents.competitor_discovery.agent import (
+        from app.agents.competitor_analysis.agent import (
             COMPETITOR_QUERY_TEMPLATES,
             _build_queries,
         )
@@ -103,7 +103,7 @@ class TestQueryGeneration:
         """The year in queries must match the current year."""
         from datetime import datetime
 
-        from app.agents.competitor_discovery.agent import _build_queries
+        from app.agents.competitor_analysis.agent import _build_queries
         current_year = str(datetime.now().year)
         queries = _build_queries("some startup idea")
         year_queries = [q for q, _ in queries if current_year in q]

@@ -7,10 +7,10 @@ endpoint, Harshita's architecture layer) can call it over HTTP.
 
 from functools import lru_cache
 
-from agent import TavilySearchAgent
-from agent.tavily_search_agent import SearchError
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+
+from app.agents.web_search.legacy_tavily_agent import SearchError, TavilySearchAgent
 
 router = APIRouter(prefix="/api", tags=["search"])
 

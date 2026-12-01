@@ -5,7 +5,7 @@ Usage:
     python test_agent.py
 """
 
-from agent import TavilySearchAgent
+from app.agents.web_search.legacy_tavily_agent import TavilySearchAgent
 
 
 def main():

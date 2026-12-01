@@ -17,7 +17,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
-from app.agents.competitor_discovery.schemas import CompetitorProfile, CompetitorReport
+from app.agents.competitor_analysis.schemas import CompetitorProfile, CompetitorReport
 from app.providers.search.base import SearchProvider
 
 if TYPE_CHECKING:

@@ -1,10 +1,10 @@
-"""API contract tests using the real FastAPI application and local demo pipeline."""
+﻿"""API contract tests using the real FastAPI application and local demo pipeline."""
 
 import time
 
 from fastapi.testclient import TestClient
 
-from app.core.config import ApplicationConfig
+from app.config.settings import ApplicationConfig
 from app.main import create_app
 
 

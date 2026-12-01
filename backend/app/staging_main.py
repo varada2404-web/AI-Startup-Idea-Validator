@@ -1,4 +1,4 @@
-"""FastAPI application factory and local demo entry point."""
+﻿"""FastAPI application factory and local demo entry point."""
 
 import asyncio
 from collections.abc import AsyncIterator
@@ -10,8 +10,9 @@ from fastapi.exceptions import HTTPException, RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
+from app.api.legacy_search import router as legacy_search_router
 from app.api.routes import router
-from app.core.config import ApplicationConfig, load_config
+from app.config.settings import ApplicationConfig, load_config
 from app.core.errors import http_error_handler, validation_error_handler
 from app.pipeline.runner import PipelineRunner
 from app.pipeline.store import RunStore
@@ -51,7 +52,7 @@ def create_app(
                 await close()
 
     app = FastAPI(
-        title="AI Startup Idea Validator — Agent 1",
+        title="AI Startup Idea Validator â€” Agent 1",
         version="0.1.0",
         description="M1 Agent 1 startup idea understanding and research workflow.",
         lifespan=lifespan,
@@ -77,6 +78,7 @@ def create_app(
     app.add_exception_handler(RequestValidationError, validation_error_handler)
     app.add_exception_handler(HTTPException, http_error_handler)
     app.include_router(router)
+    app.include_router(legacy_search_router)
     frontend_dir = Path(__file__).resolve().parents[2] / "frontend"
     app.mount("/", StaticFiles(directory=frontend_dir, html=True), name="frontend")
     return app

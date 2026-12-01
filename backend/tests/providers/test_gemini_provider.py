@@ -1,4 +1,4 @@
-"""Gemini adapter tests with an injected, network-free SDK-shaped client."""
+﻿"""Gemini adapter tests with an injected, network-free SDK-shaped client."""
 
 import asyncio
 import hashlib
@@ -8,22 +8,22 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-from app.core.config import ApplicationConfig, load_config
-from app.pipeline.runner import PipelineRunner
-from app.pipeline.store import RunStore
-from app.providers.llm.errors import ProviderFailure
-from app.providers.llm.factory import create_idea_understanding_provider
-from app.providers.llm.mock import MockIdeaUnderstandingProvider
-from app.providers.search.mock import MockSearchProvider
-from app.schemas.contracts import ValidationRequest, ValidationRun
 from google.genai import errors as genai_errors
 from google.genai import types
 from pydantic import ValidationError
 
+from app.config.settings import ApplicationConfig, load_config
+from app.pipeline.runner import PipelineRunner
+from app.pipeline.store import RunStore
+from app.providers.llm.errors import ProviderFailure
+from app.providers.llm.factory import create_idea_understanding_provider
 from app.providers.llm.gemini import (
     PROMPT_VERSION,
     GeminiIdeaUnderstandingProvider,
 )
+from app.providers.llm.mock import MockIdeaUnderstandingProvider
+from app.providers.search.mock import MockSearchProvider
+from app.schemas.contracts import ValidationRequest, ValidationRun
 
 SENTINEL_SECRET = "gemini-test-secret-must-never-appear"
 

@@ -1,11 +1,11 @@
-"""Contract and configuration coverage for demo and future live mode."""
+﻿"""Contract and configuration coverage for demo and future live mode."""
 
 from datetime import UTC, datetime
 
 import pytest
 from pydantic import ValidationError
 
-from app.core.config import ApplicationConfig, load_config
+from app.config.settings import ApplicationConfig, load_config
 from app.main import create_app
 from app.schemas.contracts import (
     IdeaBrief,
