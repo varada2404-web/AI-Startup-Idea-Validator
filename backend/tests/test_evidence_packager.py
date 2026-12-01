@@ -461,7 +461,7 @@ def test_standalone_package_evidence_endpoint():
 
 
 def test_agent1_pipeline_executes_stage_5_evidence_packaging_in_order():
-    from tests.test_agent1_runner import (
+    from test_agent1_runner import (
         FOOD_WASTE_INPUT,
         VALID_BRIEF_DICT,
         VALID_PLAN_DICT,

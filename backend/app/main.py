@@ -474,3 +474,68 @@ def run_agent1_endpoint(
                 "message": "An unexpected internal error occurred while running Agent 1.",
             },
         ) from exc
+
+
+# Preserve this app's Agent 1 handlers as we compose them with staging's M1/M2
+# routes and lifecycle.
+_agent1_app = app
+
+
+def create_app(db_path: Path | None = None, config=None) -> FastAPI:
+    """Create the combined staging research API and PitchCheck Agent 1 API."""
+    from fastapi import APIRouter, Request
+    from fastapi.exception_handlers import (
+        http_exception_handler,
+        request_validation_exception_handler,
+    )
+    from fastapi.exceptions import RequestValidationError
+    from fastapi.routing import APIRoute
+    from starlette.routing import Mount
+
+    from app.staging_main import create_app as create_staging_app
+
+    combined = create_staging_app(db_path=db_path, config=config)
+
+    async def merged_http_error(request: Request, exc: HTTPException):
+        if request.url.path.startswith(("/api/v1/ideas", "/api/v1/agent1/")):
+            return await http_exception_handler(request, exc)
+        from app.core.errors import http_error_handler
+
+        return await http_error_handler(request, exc)
+
+    async def merged_validation_error(request: Request, exc: RequestValidationError):
+        if request.url.path.startswith(("/api/v1/ideas", "/api/v1/agent1/")):
+            return await request_validation_exception_handler(request, exc)
+        from app.core.errors import validation_error_handler
+
+        return await validation_error_handler(request, exc)
+
+    combined.add_exception_handler(HTTPException, merged_http_error)
+    combined.add_exception_handler(RequestValidationError, merged_validation_error)
+    feature_routes = [
+        route
+        for route in _agent1_app.router.routes
+        if isinstance(route, APIRoute)
+        and route.path.startswith("/api/v1/")
+        and route.path != "/api/v1/health"
+    ]
+    mount_index = next(
+        (index for index, route in enumerate(combined.router.routes)
+         if isinstance(route, Mount) and route.path in {"", "/"}),
+        len(combined.router.routes),
+    )
+    combined.include_router(APIRouter(routes=feature_routes))
+    feature_router = combined.router.routes.pop()
+    combined.router.routes.insert(mount_index, feature_router)
+
+    @combined.get("/", response_model=HealthResponse)
+    def pitchcheck_root(request: Request):
+        return read_root(request)
+
+    # Register the content-negotiated root before the frontend catch-all mount.
+    root_route = combined.router.routes.pop()
+    combined.router.routes.insert(mount_index, root_route)
+    return combined
+
+
+app = create_app()

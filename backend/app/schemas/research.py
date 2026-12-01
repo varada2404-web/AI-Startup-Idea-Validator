@@ -13,7 +13,7 @@ MIN_QUERIES_PER_CATEGORY = 2
 MAX_QUERIES_PER_CATEGORY = 3
 
 
-class ResearchCategory(str, Enum):
+class ResearchCategory(str, Enum):  # noqa: UP042
     """Fixed research dimensions required to validate a startup idea."""
 
     MARKET_RESEARCH = "market_research"
@@ -23,7 +23,7 @@ class ResearchCategory(str, Enum):
     INDUSTRY_TRENDS = "industry_trends"
 
 
-class QueryPriority(str, Enum):
+class QueryPriority(str, Enum):  # noqa: UP042
     """Execution priority for a planned research query."""
 
     HIGH = "high"

@@ -17,7 +17,7 @@ TRACKED_METADATA_FIELDS: tuple[str, ...] = (
 )
 
 
-class CategoryCoverageStatus(str, Enum):
+class CategoryCoverageStatus(str, Enum):  # noqa: UP042
     """Volume-based evidence coverage status for a research category.
 
     Reflects only the count of retrieved items, never source credibility or factual accuracy.

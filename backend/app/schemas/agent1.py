@@ -15,7 +15,7 @@ from app.schemas.research import (
 )
 
 
-class Agent1OverallStatus(str, Enum):
+class Agent1OverallStatus(str, Enum):  # noqa: UP042
     """Overall execution status of a unified Agent 1 pipeline run."""
 
     SUCCESS = "success"
