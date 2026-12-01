@@ -1,1 +1,82 @@
-"""Placeholder package for the future market analysis agent."""
+"""Agent 2 — Evidence-driven Market Analysis Agent package."""
+
+from app.agents.market_analysis.agent import MarketAnalysisAgent
+from app.agents.market_analysis.analyzer import AnalysisSynthesisResult, MarketEvidenceAnalyzer
+from app.agents.market_analysis.evidence_extractor import (
+    MarketEvidenceExtractor,
+    extract_numeric_facts,
+)
+from app.agents.market_analysis.market_sizer import MarketSizer
+from app.agents.market_analysis.query_planner import MarketQueryPlanner
+from app.agents.market_analysis.runner import MarketAnalysisRunner
+from app.agents.market_analysis.schemas import (
+    ConfidenceLevel,
+    CustomerAnalysis,
+    CustomerPainPoint,
+    CustomerSegment,
+    DemandSignal,
+    EvidenceReliability,
+    EvidenceType,
+    ExtractedNumericFact,
+    GeographicOpportunity,
+    IndustryOpportunity,
+    MarketAnalysisExecutionMetadata,
+    MarketAnalysisRequest,
+    MarketAnalysisResponse,
+    MarketAnalysisStatus,
+    MarketEvidenceItem,
+    MarketGrowth,
+    MarketOverview,
+    MarketQueryCategory,
+    MarketQueryPlan,
+    MarketSearchError,
+    MarketSearchHit,
+    MarketSearchQuery,
+    MarketSearchReport,
+    MarketSizeBreakdown,
+    MarketSizeEstimate,
+    MarketSizingMethod,
+    MarketTrend,
+    NumericMetricType,
+)
+from app.agents.market_analysis.search_executor import MarketSearchExecutor
+
+__all__ = [
+    "AnalysisSynthesisResult",
+    "ConfidenceLevel",
+    "CustomerAnalysis",
+    "CustomerPainPoint",
+    "CustomerSegment",
+    "DemandSignal",
+    "EvidenceReliability",
+    "EvidenceType",
+    "ExtractedNumericFact",
+    "GeographicOpportunity",
+    "IndustryOpportunity",
+    "MarketAnalysisAgent",
+    "MarketAnalysisExecutionMetadata",
+    "MarketAnalysisRequest",
+    "MarketAnalysisResponse",
+    "MarketAnalysisRunner",
+    "MarketAnalysisStatus",
+    "MarketEvidenceAnalyzer",
+    "MarketEvidenceExtractor",
+    "MarketEvidenceItem",
+    "MarketGrowth",
+    "MarketOverview",
+    "MarketQueryCategory",
+    "MarketQueryPlan",
+    "MarketQueryPlanner",
+    "MarketSearchError",
+    "MarketSearchExecutor",
+    "MarketSearchHit",
+    "MarketSearchQuery",
+    "MarketSearchReport",
+    "MarketSizeBreakdown",
+    "MarketSizeEstimate",
+    "MarketSizer",
+    "MarketSizingMethod",
+    "MarketTrend",
+    "NumericMetricType",
+    "extract_numeric_facts",
+]

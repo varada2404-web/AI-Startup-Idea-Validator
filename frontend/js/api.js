@@ -1,9 +1,12 @@
 /**
- * API service layer for PitchCheck Agent 1 backend.
- * Communicates with GET /api/v1/health and POST /api/v1/agent1/run.
+ * API service layer for PitchCheck Agent 1 and Agent 2 backend endpoints.
+ * Communicates with:
+ *   - GET  /api/v1/health
+ *   - POST /api/v1/agent1/run
+ *   - POST /api/v1/agent2/market-analysis
  */
 
-import { ENDPOINTS, REQUEST_TIMEOUT_MS } from "./config.js";
+import { AGENT2_TIMEOUT_MS, ENDPOINTS, REQUEST_TIMEOUT_MS } from "./config.js";
 
 export class ApiError extends Error {
   constructor(message, { status = 0, code = "api_error", details = null } = {}) {
@@ -24,7 +27,7 @@ export class NetworkError extends Error {
 
 export class RequestTimeoutError extends Error {
   constructor(
-    message = "The Agent 1 research run exceeded the client timeout. External providers may be slow—please try again.",
+    message = "The request exceeded the client timeout. External research providers may be slow—please try again.",
   ) {
     super(message);
     this.name = "RequestTimeoutError";
@@ -67,13 +70,23 @@ function extractApiError(body, status) {
     return new ApiError(detail.trim(), { status, code: "http_error" });
   }
 
+  if (status >= 500) {
+    return new ApiError(
+      "The PitchCheck backend encountered an internal error. Please try again in a moment.",
+      { status, code: "server_error" },
+    );
+  }
+
   return new ApiError(`Request failed with HTTP ${status}.`, {
     status,
     code: "http_error",
   });
 }
 
-async function fetchJson(url, { method = "GET", body = null, signal = null, timeoutMs = 15_000 } = {}) {
+async function fetchJson(
+  url,
+  { method = "GET", body = null, signal = null, timeoutMs = 15_000, timeoutMessage = null } = {},
+) {
   const controller = new AbortController();
   let timedOut = false;
 
@@ -118,7 +131,9 @@ async function fetchJson(url, { method = "GET", body = null, signal = null, time
   } catch (error) {
     if (error instanceof ApiError) throw error;
     if (error?.name === "AbortError") {
-      if (timedOut) throw new RequestTimeoutError();
+      if (timedOut) {
+        throw new RequestTimeoutError(timeoutMessage || undefined);
+      }
       throw error;
     }
     if (error instanceof TypeError) {
@@ -141,5 +156,18 @@ export async function runAgent1({ idea, target_geography }, { signal = null } = 
     body: { idea, target_geography },
     signal,
     timeoutMs: REQUEST_TIMEOUT_MS,
+    timeoutMessage:
+      "The Agent 1 research run exceeded the client timeout. External providers may be slow—please retry.",
+  });
+}
+
+export async function runAgent2(payload, { signal = null } = {}) {
+  return fetchJson(ENDPOINTS.agent2MarketAnalysis, {
+    method: "POST",
+    body: payload,
+    signal,
+    timeoutMs: AGENT2_TIMEOUT_MS,
+    timeoutMessage:
+      "The Agent 2 market analysis run exceeded the client timeout. External search or LLM providers may be slow—please retry.",
   });
 }

@@ -10,6 +10,11 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from app.agents.market_analysis import (
+    MarketAnalysisAgent,
+    MarketAnalysisRequest,
+    MarketAnalysisResponse,
+)
 from app.agents.web_search.agent1_runner import (
     Agent1Runner,
     Agent1SearchFailedError,
@@ -188,6 +193,17 @@ def get_agent1_runner(
         query_planner=query_planner,
         search_executor=search_executor,
         evidence_packager=evidence_packager,
+    )
+
+
+def get_market_analysis_agent(
+    llm_service: LLMFallbackService = Depends(get_llm_service),
+    tavily_provider: TavilyProvider = Depends(get_tavily_provider),
+) -> MarketAnalysisAgent:
+    """Dependency provider for the per-request Agent 2 MarketAnalysisAgent."""
+    return MarketAnalysisAgent(
+        llm_service=llm_service,
+        tavily_provider=tavily_provider,
     )
 
 
@@ -476,13 +492,44 @@ def run_agent1_endpoint(
         ) from exc
 
 
-# Preserve this app's Agent 1 handlers as we compose them with staging's M1/M2
+@app.post(
+    "/api/v1/agent2/market-analysis",
+    response_model=MarketAnalysisResponse,
+    status_code=status.HTTP_200_OK,
+    tags=["Agent 2 — Market Analysis"],
+)
+def run_agent2_market_analysis(
+    payload: MarketAnalysisRequest,
+    response: Response,
+    agent: MarketAnalysisAgent = Depends(get_market_analysis_agent),
+) -> MarketAnalysisResponse:
+    """Run Agent 2 independently: market research, evidence extraction, and TAM/SAM/SOM sizing."""
+    try:
+        result = agent.run(payload)
+        primary_llm_meta = (
+            result.execution_metadata.llm_calls.get("evidence_analysis")
+            or result.execution_metadata.llm_calls.get("query_planning")
+            or result.execution_metadata.llm_calls.get("market_identification")
+        )
+        _apply_llm_metadata_headers(response, primary_llm_meta)
+        return result
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={
+                "error": "internal_server_error",
+                "message": "An unexpected internal error occurred while running Agent 2.",
+            },
+        ) from exc
+
+
+# Preserve this app's Agent 1 and Agent 2 handlers as we compose them with staging's M1/M2
 # routes and lifecycle.
 _agent1_app = app
 
 
 def create_app(db_path: Path | None = None, config=None) -> FastAPI:
-    """Create the combined staging research API and PitchCheck Agent 1 API."""
+    """Create the combined staging research API and PitchCheck Agent 1 & Agent 2 API."""
     from fastapi import APIRouter, Request
     from fastapi.exception_handlers import (
         http_exception_handler,
@@ -496,15 +543,17 @@ def create_app(db_path: Path | None = None, config=None) -> FastAPI:
 
     combined = create_staging_app(db_path=db_path, config=config)
 
+    feature_prefixes = ("/api/v1/ideas", "/api/v1/agent1/", "/api/v1/agent2/", "/api/search")
+
     async def merged_http_error(request: Request, exc: HTTPException):
-        if request.url.path.startswith(("/api/v1/ideas", "/api/v1/agent1/", "/api/search")):
+        if request.url.path.startswith(feature_prefixes):
             return await http_exception_handler(request, exc)
         from app.core.errors import http_error_handler
 
         return await http_error_handler(request, exc)
 
     async def merged_validation_error(request: Request, exc: RequestValidationError):
-        if request.url.path.startswith(("/api/v1/ideas", "/api/v1/agent1/", "/api/search")):
+        if request.url.path.startswith(feature_prefixes):
             return await request_validation_exception_handler(request, exc)
         from app.core.errors import validation_error_handler
 
@@ -524,9 +573,12 @@ def create_app(db_path: Path | None = None, config=None) -> FastAPI:
          if isinstance(route, Mount) and route.path in {"", "/"}),
         len(combined.router.routes),
     )
+    before_count = len(combined.router.routes)
     combined.include_router(APIRouter(routes=feature_routes))
-    feature_router = combined.router.routes.pop()
-    combined.router.routes.insert(mount_index, feature_router)
+    added_routes = combined.router.routes[before_count:]
+    del combined.router.routes[before_count:]
+    for offset, route in enumerate(added_routes):
+        combined.router.routes.insert(mount_index + offset, route)
 
     @combined.get("/", response_model=HealthResponse)
     def pitchcheck_root(request: Request):

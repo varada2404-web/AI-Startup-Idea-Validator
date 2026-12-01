@@ -5,6 +5,24 @@
 
 const SAFE_URL_PROTOCOLS = new Set(["http:", "https:"]);
 
+const SCALE_MULTIPLIERS = Object.freeze({
+  unit: 1,
+  units: 1,
+  usd: 1,
+  inr: 1,
+  eur: 1,
+  gbp: 1,
+  thousand: 1_000,
+  k: 1_000,
+  lakh: 100_000,
+  lakhs: 100_000,
+  million: 1_000_000,
+  crore: 10_000_000,
+  crores: 10_000_000,
+  billion: 1_000_000_000,
+  trillion: 1_000_000_000_000,
+});
+
 export function el(tag, className = "", text = "") {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -16,6 +34,10 @@ export function el(tag, className = "", text = "") {
 
 export function clearChildren(node) {
   if (node) node.replaceChildren();
+}
+
+export function createBadge(text, variant = "neutral") {
+  return el("span", `pill-tag pill-${variant}`, text);
 }
 
 export function safeExternalUrl(rawUrl) {
@@ -41,6 +63,15 @@ export function createExternalLink(url, label, className = "source-url") {
   return anchor;
 }
 
+export function createSourceRefChip(sourceId, anchorPrefix = "agent2-source-") {
+  const safeId = String(sourceId || "").trim();
+  if (!safeId) return el("span", "source-ref-chip", "Unknown");
+  const link = el("a", "source-ref-chip", safeId);
+  link.href = `#${anchorPrefix}${encodeURIComponent(safeId)}`;
+  link.title = `Jump to evidence source ${safeId}`;
+  return link;
+}
+
 export function formatLabel(value) {
   if (!value) return "Unknown";
   return String(value)
@@ -53,9 +84,40 @@ export function formatPercent(fraction) {
   return `${Math.round(fraction * 100)}%`;
 }
 
+export function formatGrowthRate(rate) {
+  if (typeof rate !== "number" || !Number.isFinite(rate)) return null;
+  return `${rate.toFixed(1).replace(/\.0$/, "")}%`;
+}
+
 export function formatScore(score) {
   if (typeof score !== "number" || Number.isNaN(score)) return null;
   return score.toFixed(2);
+}
+
+export function formatMarketSizeValue(estimate, fallbackCurrency = "USD") {
+  if (!estimate || estimate.value === null || estimate.value === undefined) {
+    return null;
+  }
+  if (typeof estimate.value !== "number" || !Number.isFinite(estimate.value)) {
+    return null;
+  }
+  const currency = (estimate.currency || fallbackCurrency || "").toUpperCase();
+  const unit = estimate.unit ? String(estimate.unit).trim() : "";
+  const formattedNumber = estimate.value.toLocaleString(undefined, {
+    maximumFractionDigits: 2,
+  });
+  const unitLabel = unit && unit.toUpperCase() !== currency ? ` ${unit}` : "";
+  return `${currency ? `${currency} ` : ""}${formattedNumber}${unitLabel}`.trim();
+}
+
+export function toBaseMonetaryValue(estimate) {
+  if (!estimate || typeof estimate.value !== "number" || !Number.isFinite(estimate.value)) {
+    return null;
+  }
+  const unitKey = String(estimate.unit || "").trim().toLowerCase();
+  const multiplier = SCALE_MULTIPLIERS[unitKey];
+  if (!multiplier) return null;
+  return estimate.value * multiplier;
 }
 
 export function appendDefinition(list, label, value, { isLink = false } = {}) {

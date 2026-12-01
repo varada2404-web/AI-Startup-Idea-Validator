@@ -603,13 +603,13 @@ export function renderAgent1Results(response, originalIdea) {
   if (resultsNotice) {
     if (meta.overall_status === "partial_success") {
       resultsNotice.textContent =
-        "Partial search completion: some Tavily queries failed while others succeeded. Retrieved sources are preserved below; inspect error notes in Section C.";
+        "Startup Idea Research partially completed: some web searches failed while others succeeded. Retrieved findings and source references remain available below.";
     } else if (meta.overall_status === "no_sources") {
       resultsNotice.textContent =
-        "Queries completed, but no external web sources met quality filters. Idea analysis and research plan remain available below.";
+        "Search queries completed, but no external web sources met quality filters. Your Idea Overview and Research Plan remain available below.";
     } else {
       resultsNotice.textContent =
-        "Live Agent 1 dossier generated from Gemini/Groq interpretation, Tavily web retrieval, and deterministic Stage 5 evidence packaging. Snippets are unverified research leads.";
+        "Startup Idea Research completed. Review the idea overview, research findings, and source references below before evaluating the market opportunity.";
     }
   }
 
