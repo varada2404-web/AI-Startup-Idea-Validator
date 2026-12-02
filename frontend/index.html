@@ -4,213 +4,649 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#17151d">
-    <meta name="description" content="An evidence-first startup idea research workspace.">
-    <title>IdeaSignal — AI Research Studio</title>
+    <meta name="description" content="PitchCheck — AI-powered startup validation platform evaluating business ideas through specialized research agents.">
+    <title>PitchCheck — AI Startup Idea Validation Platform</title>
     <link rel="stylesheet" href="/css/styles.css">
     <script type="module" src="/js/app.js"></script>
   </head>
   <body>
     <a class="skip-link" href="#main-content">Skip to content</a>
+
     <header class="topbar" id="top">
-      <a class="brand" href="#top" aria-label="IdeaSignal home">
-        <span class="brand-mark" aria-hidden="true">i</span>
-        <span>IdeaSignal<span class="brand-period">.</span></span>
+      <a class="brand" href="#top" aria-label="PitchCheck home">
+        <span class="brand-mark" aria-hidden="true">P</span>
+        <span>PitchCheck<span class="brand-period">.</span></span>
       </a>
       <nav class="main-nav" aria-label="Main navigation">
-        <a href="#idea-studio">The studio</a>
-        <a href="#research-progress">Process</a>
-        <a id="nav-results-link" href="#results" hidden>Research brief</a>
+        <a href="#idea-studio">Overview</a>
+        <a href="#research-progress">Validation Workspace</a>
+        <a id="nav-results-link" href="#results" hidden>Research Results</a>
+        <a id="nav-market-link" href="#agent2-results" hidden>Market Analysis</a>
+        <a id="nav-report-link" href="#combined-summary" hidden>Validation Report</a>
       </nav>
       <div class="topbar-meta">
-        <span class="edition-tag">M1 · AGENT 01</span>
-        <span class="demo-badge" id="mode-badge"><span class="pulse-dot" aria-hidden="true"></span> CHECKING MODE</span>
+        <span class="edition-tag">2 ACTIVE AGENTS</span>
+        <span class="demo-badge" id="mode-badge"><span class="pulse-dot" aria-hidden="true"></span> CONNECTING</span>
       </div>
     </header>
 
     <main id="main-content">
+      <!-- SECTION A & B: HERO + IDEA SUBMISSION -->
       <section class="hero chapter-dark" id="idea-studio" aria-labelledby="page-title">
         <div class="hero-grain" aria-hidden="true"></div>
         <div class="hero-orb hero-orb-one" aria-hidden="true"></div>
         <div class="hero-orb hero-orb-two" aria-hidden="true"></div>
-        <div class="hero-copy reveal">
-          <p class="eyebrow eyebrow-light"><span class="eyebrow-line"></span> AN IDEA IS A PLACE TO BEGIN</p>
-          <h1 id="page-title">Think it.<br><em>Test the shape</em><br>of it.</h1>
-          <p class="hero-intro">Bring a startup idea into the studio. We’ll turn it into a structured brief, open questions, and a bounded research plan.</p>
-          <p class="demo-notice" id="mode-notice"><strong>Checking application mode.</strong> Research sources will be labeled according to the selected provider.</p>
-          <a class="text-link" href="#idea-form">Enter the studio <span aria-hidden="true">↓</span></a>
+
+        <div class="hero-copy">
+          <p class="eyebrow eyebrow-light"><span class="eyebrow-line"></span> AI-POWERED STARTUP VALIDATION</p>
+          <h1 id="page-title">Turn Your Startup Idea Into an <em>Evidence-Backed</em> Opportunity.</h1>
+          <p class="hero-intro">
+            PitchCheck evaluates startup ideas through specialized AI research agents, helping founders understand
+            their market, validate assumptions, and identify business opportunities using structured research and evidence.
+          </p>
+          <p class="demo-notice">
+            <strong>Research-driven insights. Transparent evidence. Structured analysis.</strong>
+            Active now: Startup Idea Research and Market Analysis. Competitor Analysis and multi-agent orchestration are coming soon.
+          </p>
+          <a class="text-link" href="#idea-form">Validate Your Idea <span aria-hidden="true">↓</span></a>
         </div>
 
-        <div class="validation-scene reveal" aria-label="Layered illustration of an idea and its research plan">
+        <div class="validation-scene" aria-label="Startup idea submission workspace">
           <div class="scene-halo" aria-hidden="true"></div>
-          <article class="float-card float-card-research" aria-label="Research plan card">
-            <span class="float-kicker">RESEARCH ANGLES</span>
-            <div class="mini-lines" aria-hidden="true"><i></i><i></i><i></i></div>
-            <span class="float-caption">Questions to explore</span>
+
+          <article class="float-card float-card-research" aria-hidden="true">
+            <span class="float-kicker">01 · IDEA RESEARCH</span>
+            <div class="mini-lines"><i></i><i></i><i></i></div>
+            <span class="float-caption">Concept clarity · Assumptions · Supporting evidence</span>
           </article>
-          <article class="float-card float-card-hypothesis" aria-label="Hypothesis card">
-            <span class="float-kicker">A QUESTION TO TEST</span>
-            <span class="float-serif">A question<br>to explore.</span>
-            <span class="unknown-pill">UNASSESSED</span>
+
+          <article class="float-card float-card-hypothesis" aria-hidden="true">
+            <span class="float-kicker">02 · MARKET ANALYSIS</span>
+            <span class="float-serif">TAM, SAM<br>&amp; SOM.</span>
+            <span class="unknown-pill">TRANSPARENT SIZING</span>
           </article>
-          <article class="float-card float-card-source" aria-label="Example research source card">
-            <span class="source-mark" aria-hidden="true">↗</span>
-            <span class="float-kicker">SOURCE NOTE</span>
-            <span class="float-caption" id="hero-source-caption">Example source · Not verified</span>
+
+          <article class="float-card float-card-source" aria-hidden="true">
+            <span class="source-mark">↗</span>
+            <span class="float-kicker">03 · COMPETITOR ANALYSIS</span>
+            <span class="float-caption">Coming soon · Positioning &amp; landscape</span>
           </article>
 
           <div class="idea-card glass-card" id="idea-card">
             <div class="idea-card-top">
-              <span class="card-index">FIELD NOTE <span>001</span></span>
-              <span class="card-status"><span class="status-dot status-idle" aria-hidden="true"></span> READY TO EXPLORE</span>
+              <span class="card-index">PITCHCHECK <span>NEW VALIDATION</span></span>
+              <span class="card-status">
+                <span class="status-dot status-idle" id="card-status-dot" aria-hidden="true"></span>
+                <span id="card-status-text">READY</span>
+              </span>
             </div>
+
             <div class="idea-card-heading">
-              <span class="eyebrow eyebrow-light">YOUR STARTING POINT</span>
-              <h2>What are you<br><em>imagining?</em></h2>
+              <span class="eyebrow eyebrow-light">SUBMIT YOUR CONCEPT</span>
+              <h2>Start With Your <em>Idea</em></h2>
+              <p class="idea-card-subtitle">
+                Tell us what you want to build. PitchCheck will research the opportunity and organize the findings into a structured validation report.
+              </p>
             </div>
-            <form id="idea-form">
-              <label for="idea">Describe the problem and what you’d build</label>
-              <textarea id="idea" name="idea" minlength="20" maxlength="1000" required
-                placeholder="Example: A service that helps independent clinics reduce missed appointments with simple reminders."></textarea>
-              <div class="field-foot"><span>20–1,000 characters</span><span id="char-count">0 / 1,000</span></div>
-              <div class="field-row">
+
+            <form id="idea-form" novalidate>
+              <label for="idea">Startup Idea</label>
+              <textarea
+                id="idea"
+                name="idea"
+                minlength="20"
+                required
+                placeholder="AI-powered inventory management and demand forecasting platform for small and medium-sized retailers."
+              ></textarea>
+              <div class="field-foot">
+                <span>Minimum 20 characters</span>
+                <span id="char-count">0 characters</span>
+              </div>
+
+              <div class="field-row-two">
                 <div class="field-group">
-                  <label for="geography">Geography <span class="optional">Optional</span></label>
-                  <input id="geography" name="geography" maxlength="100" placeholder="India (default)">
+                  <label for="target-geography">Target Geography</label>
+                  <input
+                    id="target-geography"
+                    name="target_geography"
+                    minlength="2"
+                    required
+                    placeholder="India"
+                  >
                 </div>
                 <div class="field-group">
-                  <label for="target-customer">Target customer <span class="optional">Optional</span></label>
-                  <input id="target-customer" name="target_customer" maxlength="200" placeholder="Who has this problem?">
+                  <label for="target-customer">Target Customer <span class="label-optional">(Optional)</span></label>
+                  <input
+                    id="target-customer"
+                    name="target_customer"
+                    maxlength="300"
+                    placeholder="Small and medium-sized retailers"
+                  >
                 </div>
               </div>
+
+              <div class="form-error" id="form-validation-error" role="alert" hidden></div>
+
               <button id="submit-button" type="submit" class="primary-button">
-                <span>Build my research brief</span><span class="button-arrow" aria-hidden="true">↗</span>
+                <span>Start Validation</span>
+                <span class="button-arrow" aria-hidden="true">↗</span>
               </button>
-              <p class="privacy-note" id="privacy-note">Your idea is sent to this application. Provider use depends on its configured mode.</p>
+
+              <p class="privacy-note">
+                Starts with Startup Idea Research, then unlocks independent Market Analysis using the same idea.
+              </p>
             </form>
           </div>
-          <span class="scene-index" aria-hidden="true">IDEA / 01</span>
+          <span class="scene-index" aria-hidden="true">PITCHCHECK / 01–03</span>
         </div>
 
-        <div class="hero-foot" aria-label="M1 workflow overview">
-          <span class="hero-foot-label">A RESEARCH STUDIO FOR EARLY IDEAS</span>
+        <div class="hero-foot" aria-label="Research workflow overview">
+          <span class="hero-foot-label">MULTI-AGENT VALIDATION WORKFLOW</span>
           <div class="chapter-carousel">
-            <div class="chapter-rail" id="chapter-rail" role="region" aria-label="Research experience chapters" tabindex="0">
-            <a class="rail-card" href="#research-progress"><span>01</span><span>Understand<br>the idea</span><b aria-hidden="true">↗</b></a>
-            <a class="rail-card" href="#category-landscape"><span>02</span><span>Map the<br>questions</span><b aria-hidden="true">↗</b></a>
-            <a class="rail-card" id="rail-results-link" href="#results" hidden><span>03</span><span>Review the<br>research notes</span><b aria-hidden="true">↗</b></a>
+            <div class="chapter-rail" id="chapter-rail" role="region" aria-label="Validation stages" tabindex="0">
+              <a class="rail-card" href="#research-progress"><span>01</span><span>Startup Idea<br>Research</span><b aria-hidden="true">↗</b></a>
+              <a class="rail-card" href="#research-progress"><span>02</span><span>Market<br>Analysis</span><b aria-hidden="true">↗</b></a>
+              <a class="rail-card rail-card-upcoming" href="#research-progress"><span>03</span><span>Competitor Analysis<br><small>Coming Soon</small></span><b aria-hidden="true">·</b></a>
+              <a class="rail-card" id="rail-results-link" href="#combined-summary" hidden><span>04</span><span>Validation<br>Report</span><b aria-hidden="true">↗</b></a>
             </div>
             <div class="rail-controls" aria-label="Carousel controls">
               <button id="rail-prev" type="button" aria-label="Scroll carousel backward">←</button>
               <button id="rail-next" type="button" aria-label="Scroll carousel forward">→</button>
             </div>
           </div>
-          <a class="scroll-cue" href="#research-progress"><span aria-hidden="true">↓</span> SCROLL TO EXPLORE</a>
+          <a class="scroll-cue" href="#research-progress"><span aria-hidden="true">↓</span> VALIDATION WORKSPACE</a>
         </div>
       </section>
 
+      <!-- SECTION C: RESEARCH WORKFLOW / VALIDATION WORKSPACE -->
       <section class="progress-chapter chapter-lavender" id="research-progress" aria-labelledby="progress-title">
-        <div class="chapter-inner progress-layout">
-          <div class="progress-intro reveal">
-            <p class="eyebrow"><span class="eyebrow-line"></span> THE WORK IN MOTION</p>
-            <h2 id="progress-title">A considered<br><em>sequence.</em></h2>
-            <p>Follow the actual pipeline as it works through your idea. Stages and states below come from the validation run.</p>
-            <div class="run-error" id="run-error" role="alert" hidden></div>
-            <div class="run-id" id="run-id" hidden></div>
-          </div>
-          <div class="pipeline-panel reveal">
-            <div class="pipeline-head">
-              <div><span class="eyebrow">AGENT 01</span><h3>Validation pipeline</h3></div>
-              <span class="run-state-chip" id="run-status">Awaiting idea</span>
+        <div class="chapter-inner progress-hub">
+          <div class="progress-hub-header">
+            <div class="progress-intro">
+              <p class="eyebrow"><span class="eyebrow-line"></span> RESEARCH WORKFLOW</p>
+              <h2 id="progress-title">Your Validation <em>Workspace</em></h2>
+              <p>
+                Specialized research agents examine different dimensions of your startup opportunity.
+                Each active agent runs independently with traceable sources and honest status reporting.
+              </p>
             </div>
-            <div class="progress-summary"><span class="status-dot status-idle" aria-hidden="true"></span><span id="progress-message">The run’s current progress will appear here.</span></div>
-            <p class="pipeline-empty" id="pipeline-empty">Submit an idea to see its pipeline stages and live run state here.</p>
-            <ol class="stage-list" id="stage-list" aria-live="polite" aria-label="Validation pipeline stages"></ol>
-            <div class="pipeline-foot"><span class="pipeline-foot-mark" aria-hidden="true">IS</span><span>Pipeline stages are separate from the seven research categories.</span></div>
+
+            <div class="shared-idea-banner" id="shared-idea-banner" hidden>
+              <div class="shared-idea-meta">
+                <span class="eyebrow">ACTIVE STARTUP IDEA</span>
+                <span class="shared-idea-id" id="shared-idea-id"></span>
+              </div>
+              <p class="shared-idea-text" id="shared-idea-text"></p>
+              <div class="shared-idea-tags" id="shared-idea-tags"></div>
+            </div>
+          </div>
+
+          <div class="agent-panels-grid agent-panels-grid-three">
+            <!-- STAGE 01: STARTUP IDEA RESEARCH (ACTIVE) -->
+            <div class="pipeline-panel" id="agent1-panel">
+              <div class="pipeline-head">
+                <div>
+                  <span class="eyebrow">01 · ACTIVE AGENT</span>
+                  <h3>Startup Idea Research</h3>
+                </div>
+                <span class="run-state-chip state-not_started" id="run-status">Waiting</span>
+              </div>
+
+              <p class="agent-stage-desc">
+                Researches your startup concept, identifies relevant context, and gathers supporting evidence.
+              </p>
+
+              <div class="progress-summary">
+                <span class="status-dot status-idle" id="agent1-status-dot" aria-hidden="true"></span>
+                <span id="progress-message">Submit your startup idea above to begin Startup Idea Research.</span>
+              </div>
+
+              <div class="progress-actions">
+                <span class="elapsed-timer" id="elapsed-timer" hidden>Elapsed: 0s</span>
+                <div class="action-buttons-inline">
+                  <button id="cancel-button" type="button" class="ghost-button" hidden>Cancel</button>
+                  <button id="retry-button" type="button" class="ghost-button ghost-button-accent" hidden>Retry Research</button>
+                </div>
+              </div>
+
+              <div class="panel-error" id="run-error" role="alert" hidden>
+                <p id="run-error-text"></p>
+              </div>
+
+              <ol class="stage-list" id="stage-list" aria-live="polite" aria-label="Startup Idea Research steps"></ol>
+
+              <div class="pipeline-foot">
+                <span class="pipeline-foot-mark" aria-hidden="true">01</span>
+                <span>Produces a structured idea brief, research plan, and organized source references.</span>
+              </div>
+            </div>
+
+            <!-- STAGE 02: MARKET ANALYSIS (ACTIVE) -->
+            <div class="pipeline-panel pipeline-panel-agent2" id="agent2-panel">
+              <div class="pipeline-head">
+                <div>
+                  <span class="eyebrow">02 · ACTIVE AGENT</span>
+                  <h3>Market Analysis</h3>
+                </div>
+                <span class="run-state-chip state-not_started" id="agent2-run-status">Waiting</span>
+              </div>
+
+              <p class="agent-stage-desc">
+                Investigates market size, growth, customer demand, target geography, and market opportunities.
+              </p>
+
+              <div class="progress-summary">
+                <span class="status-dot status-idle" id="agent2-status-dot" aria-hidden="true"></span>
+                <span id="agent2-progress-message">Complete Startup Idea Research first to launch Market Analysis on the same idea.</span>
+              </div>
+
+              <div class="agent2-cta-bar">
+                <button id="run-agent2-button" type="button" class="primary-button primary-button-sm" disabled>
+                  <span>Run Market Analysis</span>
+                  <span class="button-arrow" aria-hidden="true">↗</span>
+                </button>
+                <button id="run-agent2-standalone-button" type="button" class="ghost-button" hidden>
+                  Run Market Analysis Standalone
+                </button>
+              </div>
+
+              <div class="progress-actions">
+                <span class="elapsed-timer" id="agent2-elapsed-timer" hidden>Elapsed: 0s</span>
+                <div class="action-buttons-inline">
+                  <button id="agent2-cancel-button" type="button" class="ghost-button" hidden>Cancel</button>
+                  <button id="agent2-retry-button" type="button" class="ghost-button ghost-button-accent" hidden>Retry Market Analysis</button>
+                </div>
+              </div>
+
+              <div class="panel-error" id="agent2-run-error" role="alert" hidden>
+                <p id="agent2-run-error-text"></p>
+              </div>
+
+              <ol class="stage-list" id="agent2-stage-list" aria-live="polite" aria-label="Market Analysis steps"></ol>
+
+              <div class="pipeline-foot">
+                <span class="pipeline-foot-mark" aria-hidden="true">02</span>
+                <span>Conducts independent market research and deterministic TAM/SAM/SOM calculations.</span>
+              </div>
+            </div>
+
+            <!-- STAGE 03: COMPETITOR ANALYSIS (COMING SOON — NON-EXECUTABLE) -->
+            <div class="pipeline-panel pipeline-panel-upcoming" id="agent3-panel" aria-label="Competitor Analysis — Coming Soon">
+              <div class="pipeline-head">
+                <div>
+                  <span class="eyebrow">03 · PLANNED AGENT</span>
+                  <h3>Competitor Analysis</h3>
+                </div>
+                <span class="run-state-chip state-coming_soon">Coming Soon</span>
+              </div>
+
+              <p class="agent-stage-desc">
+                Will identify competitors, compare positioning, and examine the competitive landscape.
+              </p>
+
+              <ul class="upcoming-scope-list">
+                <li><strong>Competitor Discovery</strong> — Identify direct and indirect alternatives serving your target customer.</li>
+                <li><strong>Positioning Comparison</strong> — Compare pricing models, core features, and differentiation gaps.</li>
+                <li><strong>Landscape Context</strong> — Highlight incumbent strengths and underserved niches backed by public sources.</li>
+              </ul>
+
+              <div class="upcoming-roadmap-note">
+                <span class="eyebrow">ALSO PLANNED</span>
+                <p>
+                  <strong>Multi-Agent Orchestrator</strong> — Will coordinate Startup Idea Research, Market Analysis, and Competitor Analysis into a unified end-to-end validation workflow.
+                </p>
+              </div>
+
+              <div class="pipeline-foot">
+                <span class="pipeline-foot-mark" aria-hidden="true">03</span>
+                <span>In development. Only active agents (01 &amp; 02) execute during validation runs today.</span>
+              </div>
+            </div>
           </div>
         </div>
       </section>
 
+      <!-- RESULTS DOSSIER -->
       <section id="results" class="results-chapter" aria-labelledby="results-title" aria-live="polite" hidden>
-        <div class="results-context" id="results-context" aria-label="Current validation run">
-          <div class="context-inner">
-            <div class="context-label"><span class="context-live" aria-hidden="true"></span><span>RESEARCH DOSSIER</span><span class="context-run-id" id="context-run-id"></span></div>
+        <div class="results-context" aria-label="Current validation status">
+          <div class="context-inner context-inner-dual">
+            <div class="context-label">
+              <span class="context-live" aria-hidden="true"></span>
+              <span>VALIDATION REPORT</span>
+              <span class="context-run-id" id="context-provider-summary"></span>
+            </div>
             <p id="context-idea"></p>
-            <span class="demo-badge" id="results-mode-badge"><span class="pulse-dot" aria-hidden="true"></span> MODE PENDING</span>
+            <div class="context-status-cluster">
+              <span class="status-pill" id="results-status-badge">IDEA RESEARCH: WAITING</span>
+              <span class="status-pill status-pill-idle" id="agent2-results-status-badge">MARKET ANALYSIS: WAITING</span>
+            </div>
           </div>
         </div>
 
         <div class="chapter-inner results-inner">
-          <header class="results-heading reveal">
+          <header class="results-heading">
             <div>
-              <p class="eyebrow"><span class="eyebrow-line"></span> YOUR M1 RESEARCH DOSSIER</p>
-              <h2 id="results-title">An idea, <em>examined.</em></h2>
-              <p class="results-notice" id="simulation-notice"></p>
+              <p class="eyebrow"><span class="eyebrow-line"></span> PITCHCHECK VALIDATION DOSSIER</p>
+              <h2 id="results-title" tabindex="-1">Structured research, <em>transparent evidence.</em></h2>
+              <p class="results-notice" id="results-notice"></p>
             </div>
-            <span class="results-edition">FIELD<br>NOTES<br><b>01</b></span>
+            <span class="results-edition">PITCHCHECK<br>REPORT<br><b>01+02</b></span>
           </header>
 
-          <section class="editorial-grid section-reveal" aria-labelledby="brief-title">
-            <div class="section-marker"><span>A</span><span>01 / INTERPRETATION</span></div>
-            <article class="brief-sheet">
-              <div class="section-heading">
-                <div><p class="eyebrow">STRUCTURED IDEA BRIEF</p><h3 id="brief-title">The starting point</h3></div>
-                <span class="sheet-symbol" aria-hidden="true">✳</span>
-              </div>
-              <div id="brief-content" class="brief-content"></div>
-            </article>
-            <aside class="hypothesis-sheet">
-              <div class="section-heading">
-                <div><p class="eyebrow">QUESTIONS, NOT FINDINGS</p><h3>Five hypotheses</h3></div>
-              </div>
-              <p class="section-note">All five hypotheses remain unassessed in Agent 1, regardless of research retrieval.</p>
-              <div id="hypotheses-content" class="hypothesis-list"></div>
-            </aside>
-          </section>
-
-          <section id="category-landscape" class="landscape-section section-reveal" aria-labelledby="landscape-title">
-            <div class="section-marker"><span>B</span><span>02 / RESEARCH LANDSCAPE</span></div>
-            <div class="landscape-heading">
-              <div><p class="eyebrow">SEVEN RESEARCH CATEGORIES</p><h3 id="landscape-title">The questions<br>around the idea.</h3></div>
-              <p>Category coverage is computed from the source records returned for this run. It is not a market metric.</p>
+          <!-- NAVIGATION & MARKET ANALYSIS ACTION BAR -->
+          <div class="dossier-toolbar" role="navigation" aria-label="Report section navigation">
+            <div class="dossier-tabs">
+              <a class="dossier-tab" id="tab-agent1-link" href="#agent1-dossier">01 · Startup Idea Research</a>
+              <a class="dossier-tab" id="tab-agent2-link" href="#agent2-results">02 · Market Opportunity Analysis</a>
+              <a class="dossier-tab" href="#combined-summary">Your Validation Report</a>
             </div>
-            <div id="coverage-grid" class="coverage-grid"></div>
-          </section>
+            <div class="dossier-toolbar-actions">
+              <button id="dossier-run-agent2-button" type="button" class="toolbar-cta-button" hidden>
+                <span>Run Market Analysis</span>
+                <span aria-hidden="true">↗</span>
+              </button>
+            </div>
+          </div>
 
-          <section class="queries-section section-reveal" aria-labelledby="queries-title">
-            <div class="section-marker"><span>C</span><span>03 / PLANNED QUERIES</span></div>
-            <div class="queries-panel">
-              <div class="queries-heading">
-                <div><p class="eyebrow">BOUNDED RESEARCH PLAN</p><h3 id="queries-title">Questions to take<br>into the field.</h3></div>
-                <span id="query-count" class="count-chip"></span>
+          <!-- ============================================================ -->
+          <!-- SECTION D: AGENT 1 — STARTUP IDEA RESEARCH                   -->
+          <!-- ============================================================ -->
+          <div id="agent1-dossier" class="agent-chapter-block">
+            <div class="agent-chapter-header">
+              <div class="agent-divider">
+                <span class="agent-divider-badge">AGENT 01</span>
+                <span class="agent-divider-title">Startup Idea Research</span>
+                <span class="agent-divider-endpoint">Active Research Agent</span>
               </div>
-              <details class="query-details">
-                <summary><span>Explore planned queries</span><span class="details-icon" aria-hidden="true">+</span></summary>
-                <ol id="query-list" class="query-list"></ol>
-              </details>
+              <p class="agent-chapter-lead">
+                Explore the research evidence and insights gathered for your submitted idea.
+              </p>
             </div>
-          </section>
 
-          <section class="sources-section section-reveal" aria-labelledby="sources-title">
-            <div class="section-marker"><span>D</span><span>04 / SOURCE LIBRARY</span></div>
-            <div class="sources-heading">
-              <div><p class="eyebrow" id="sources-eyebrow">SOURCE RECORDS</p><h3 id="sources-title">Research fragments.</h3></div>
-              <span id="source-count" class="count-chip"></span>
+            <div id="agent1-unavailable-note" class="empty-note" hidden>
+              Startup Idea Research has not completed for this submission. You can run or retry it in the Validation Workspace above.
             </div>
-            <p class="source-explainer" id="source-explainer">Retrieved or simulated records are research leads, not verified evidence. Long source text is collapsed until opened.</p>
-            <div id="source-groups" class="source-groups"></div>
+
+            <div id="agent1-sections-wrap">
+              <!-- 1. IDEA OVERVIEW -->
+              <section class="editorial-grid" aria-labelledby="brief-title">
+                <div class="section-marker"><span>01</span><span>IDEA OVERVIEW</span></div>
+
+                <article class="brief-sheet">
+                  <div class="section-heading">
+                    <div>
+                      <p class="eyebrow">CONCEPT INTERPRETATION</p>
+                      <h3 id="brief-title">Idea Overview</h3>
+                    </div>
+                    <span class="sheet-symbol" aria-hidden="true">✳</span>
+                  </div>
+                  <div id="brief-content" class="brief-content"></div>
+                </article>
+
+                <aside class="hypothesis-sheet">
+                  <div class="section-heading">
+                    <div>
+                      <p class="eyebrow">OPEN QUESTIONS</p>
+                      <h3>Assumptions &amp; Information Gaps</h3>
+                    </div>
+                  </div>
+                  <p class="section-note">
+                    Separates unverified assumptions from details not yet specified in your initial idea description.
+                  </p>
+                  <div id="brief-notes" class="notes-stack"></div>
+                </aside>
+              </section>
+
+              <!-- 2. RESEARCH PLAN -->
+              <section class="plan-section" aria-labelledby="plan-title">
+                <div class="section-marker"><span>02</span><span>RESEARCH SCOPE</span></div>
+                <div class="section-body">
+                  <div class="section-top-bar">
+                    <div>
+                      <p class="eyebrow">RESEARCH STRATEGY</p>
+                      <h3 id="plan-title">Five-Dimension Research Plan</h3>
+                    </div>
+                    <span id="query-count" class="count-chip"></span>
+                  </div>
+                  <p class="section-lead">
+                    Targeted research questions and search queries covering market context, competitors, customer pain points, pricing models, and industry trends.
+                  </p>
+                  <div id="plan-categories" class="plan-grid"></div>
+                  <div id="plan-gaps" class="plan-meta-grid"></div>
+                </div>
+              </section>
+
+              <!-- 3. RESEARCH FINDINGS -->
+              <section class="sources-section" aria-labelledby="search-title">
+                <div class="section-marker"><span>03</span><span>RESEARCH FINDINGS</span></div>
+                <div class="section-body">
+                  <div class="sources-heading">
+                    <div>
+                      <p class="eyebrow">RETRIEVED WEB FINDINGS</p>
+                      <h3 id="search-title">Research Findings</h3>
+                    </div>
+                    <span id="source-count" class="count-chip"></span>
+                  </div>
+                  <p class="source-explainer">
+                    Excerpts retrieved from public web sources for your research plan. Relevance scores reflect query match rather than independent fact verification. Select any title to inspect the original page.
+                  </p>
+                  <div id="search-stats" class="mini-stat-row"></div>
+                  <div id="search-errors" hidden></div>
+                  <div id="search-results-list" class="search-results-grid"></div>
+                </div>
+              </section>
+
+              <!-- 4. SUPPORTING EVIDENCE & SOURCE REFERENCES -->
+              <section class="evidence-section" aria-labelledby="evidence-title">
+                <div class="section-marker"><span>04</span><span>SUPPORTING EVIDENCE</span></div>
+                <div class="section-body">
+                  <div class="landscape-heading">
+                    <div>
+                      <p class="eyebrow">ORGANIZED SOURCE REFERENCES</p>
+                      <h3 id="evidence-title">Supporting Evidence &amp; Source Coverage</h3>
+                    </div>
+                    <p>
+                      Deduplicates URLs and groups source references across all five research dimensions while tracking metadata completeness—without fabricating verdicts.
+                    </p>
+                  </div>
+                  <div id="evidence-summary" class="mini-stat-row"></div>
+                  <div id="uncovered-categories" hidden></div>
+                  <div id="coverage-grid" class="coverage-grid"></div>
+                  <div id="packaging-errors" hidden></div>
+                  <div id="evidence-groups" class="evidence-groups"></div>
+                </div>
+              </section>
+            </div>
+          </div>
+
+          <!-- ============================================================ -->
+          <!-- SECTION E: AGENT 2 — MARKET OPPORTUNITY ANALYSIS             -->
+          <!-- ============================================================ -->
+          <div id="agent2-results" class="agent-chapter-block">
+            <div class="agent-chapter-header">
+              <div class="agent-divider agent-divider-market">
+                <span class="agent-divider-badge agent-divider-badge-market">AGENT 02</span>
+                <span class="agent-divider-title">Market Opportunity Analysis</span>
+                <span class="agent-divider-endpoint">Independent Market Research Agent</span>
+              </div>
+              <p class="agent-chapter-lead">
+                Understand the market opportunity using independently researched evidence and transparent market-sizing calculations.
+              </p>
+            </div>
+
+            <!-- CTA Card shown until Market Analysis completes -->
+            <div id="agent2-placeholder" class="agent2-placeholder-card">
+              <div class="agent2-placeholder-copy">
+                <p class="eyebrow">NEXT STEP · INDEPENDENT MARKET RESEARCH</p>
+                <h3 id="agent2-placeholder-title">Ready to analyze the market opportunity.</h3>
+                <p id="agent2-placeholder-body">
+                  Market Analysis independently researches global and target-country market sizes, growth rates,
+                  customer demand, and emerging opportunities—then computes TAM, SAM, and SOM deterministically.
+                </p>
+              </div>
+              <div class="agent2-placeholder-actions">
+                <button id="placeholder-run-agent2-button" type="button" class="primary-button">
+                  <span>Run Market Analysis</span>
+                  <span class="button-arrow" aria-hidden="true">↗</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Rendered Agent 2 Dashboard (6 structured sections) -->
+            <div id="agent2-dashboard" hidden>
+              <div class="market-banner" id="agent2-status-banner"></div>
+
+              <!-- 1. MARKET OVERVIEW -->
+              <section class="market-section" aria-labelledby="market-overview-title">
+                <div class="section-marker"><span>01</span><span>MARKET OVERVIEW</span></div>
+                <div class="section-body">
+                  <div class="section-top-bar">
+                    <div>
+                      <p class="eyebrow">MARKET OPPORTUNITY ANALYSIS · SECTION 1</p>
+                      <h3 id="market-overview-title">Market Overview</h3>
+                    </div>
+                    <div class="inline-chip-cluster">
+                      <span id="agent2-meta-chip" class="count-chip"></span>
+                      <span id="agent2-confidence-badge" class="status-pill"></span>
+                    </div>
+                  </div>
+                  <div id="market-overview-card" class="brief-sheet"></div>
+                </div>
+              </section>
+
+              <!-- 2. MARKET SIZE (TAM / SAM / SOM) -->
+              <section class="market-section" aria-labelledby="market-size-title">
+                <div class="section-marker"><span>02</span><span>MARKET SIZE</span></div>
+                <div class="section-body">
+                  <div class="section-top-bar">
+                    <div>
+                      <p class="eyebrow">TRANSPARENT SIZING · SOURCED VS. CALCULATED ESTIMATES</p>
+                      <h3 id="market-size-title">Market Size (TAM, SAM &amp; SOM)</h3>
+                    </div>
+                    <span id="market-currency-chip" class="count-chip"></span>
+                  </div>
+                  <p class="section-lead">
+                    Each estimate distinguishes sourced market baselines from bottom-up calculated figures and displays its exact formula and assumptions. Missing values are never shown as zero.
+                  </p>
+                  <div id="market-size-discrepancies" hidden></div>
+                  <div id="tam-sam-som-grid" class="market-size-grid"></div>
+                  <div id="market-size-chart" class="metric-visual-card" hidden></div>
+                </div>
+              </section>
+
+              <!-- 3. MARKET GROWTH -->
+              <section class="market-section" aria-labelledby="market-growth-title">
+                <div class="section-marker"><span>03</span><span>MARKET GROWTH</span></div>
+                <div class="section-body">
+                  <div class="section-top-bar">
+                    <div>
+                      <p class="eyebrow">GROWTH METRICS &amp; FORECAST HORIZON</p>
+                      <h3 id="market-growth-title">Market Growth</h3>
+                    </div>
+                  </div>
+                  <div id="market-growth-metrics" class="growth-metrics-grid"></div>
+                  <div id="market-growth-discrepancies" hidden></div>
+                </div>
+              </section>
+
+              <!-- 4. CUSTOMER DEMAND -->
+              <section class="market-section" aria-labelledby="customer-analysis-title">
+                <div class="section-marker"><span>04</span><span>CUSTOMER DEMAND</span></div>
+                <div class="section-body">
+                  <div class="section-top-bar">
+                    <div>
+                      <p class="eyebrow">SEGMENTS, DEMAND SIGNALS &amp; PAIN POINTS</p>
+                      <h3 id="customer-analysis-title">Customer Demand</h3>
+                    </div>
+                  </div>
+                  <p class="section-lead">
+                    Analytical interpretations grounded in cited sources below. Review each source reference to verify underlying market evidence.
+                  </p>
+                  <div id="customer-analysis-grid" class="customer-analysis-layout"></div>
+                </div>
+              </section>
+
+              <!-- 5. INDUSTRY OPPORTUNITIES & TRENDS -->
+              <section class="market-section" aria-labelledby="opportunities-title">
+                <div class="section-marker"><span>05</span><span>OPPORTUNITIES</span></div>
+                <div class="section-body">
+                  <div class="section-top-bar">
+                    <div>
+                      <p class="eyebrow">EMERGING OPPORTUNITIES, TRENDS &amp; GEOGRAPHY</p>
+                      <h3 id="opportunities-title">Industry Opportunities</h3>
+                    </div>
+                  </div>
+
+                  <h4 class="subsection-title subsection-title-first">Emerging Opportunities</h4>
+                  <div id="industry-opportunities-list" class="opportunities-grid"></div>
+
+                  <div id="market-trends-wrap">
+                    <h4 class="subsection-title">Relevant Market Trends</h4>
+                    <div id="market-trends-list" class="trends-grid"></div>
+                  </div>
+
+                  <div id="geographic-opportunities-wrap" hidden>
+                    <h4 class="subsection-title">Geographic Opportunities</h4>
+                    <div id="geographic-opportunities-list" class="opportunities-grid"></div>
+                  </div>
+                </div>
+              </section>
+
+              <!-- 6. RESEARCH SOURCES -->
+              <section class="market-section" aria-labelledby="agent2-evidence-title">
+                <div class="section-marker"><span>06</span><span>RESEARCH SOURCES</span></div>
+                <div class="section-body">
+                  <div class="sources-heading">
+                    <div>
+                      <p class="eyebrow">INDEPENDENT MARKET EVIDENCE &amp; SOURCE REFERENCES</p>
+                      <h3 id="agent2-evidence-title">Research Sources</h3>
+                    </div>
+                    <span id="agent2-evidence-count" class="count-chip"></span>
+                  </div>
+                  <p class="source-explainer">
+                    Public sources retrieved independently by the Market Analysis agent. Reliability labels indicate source type rather than independent audit. Select any source title or URL to open it in a new tab.
+                  </p>
+                  <div id="agent2-evidence-stats" class="mini-stat-row"></div>
+                  <div id="agent2-evidence-list" class="search-results-grid"></div>
+                </div>
+              </section>
+            </div>
+          </div>
+
+          <!-- ============================================================ -->
+          <!-- SECTION F: COMBINED VALIDATION SUMMARY                       -->
+          <!-- ============================================================ -->
+          <section id="combined-summary" class="combined-summary-section" aria-labelledby="combined-summary-title">
+            <div class="section-marker"><span>∑</span><span>VALIDATION REPORT</span></div>
+            <div class="section-body">
+              <div class="section-top-bar">
+                <div>
+                  <p class="eyebrow">CONSOLIDATED MULTI-AGENT OVERVIEW</p>
+                  <h3 id="combined-summary-title">Your Startup Validation Report</h3>
+                </div>
+              </div>
+              <p class="section-lead">
+                A consolidated view of the research completed by PitchCheck's active agents. Distinguishes evidence-backed findings, calculated estimates, assumptions, and areas with insufficient evidence—without inventing a synthetic validation score.
+              </p>
+              <div id="combined-summary-grid" class="combined-summary-grid"></div>
+              <div id="agent2-confidence-panel" class="confidence-layout" hidden></div>
+            </div>
           </section>
 
           <footer class="results-footer">
-            <span class="footer-mark">IdeaSignal<span>.</span></span>
-            <p id="results-footer-copy">M1 covers Agent 1: Web Search and Idea Understanding. Retrieval is not verification. Agents 2–6 and any verdict are outside this prototype.</p>
-            <a href="#top">Back to the beginning ↑</a>
+            <span class="footer-mark">PitchCheck<span>.</span></span>
+            <p>
+              PitchCheck supports founder decision-making with structured research and transparent evidence.
+              External web excerpts are not independently audited facts, and completed research does not guarantee commercial success.
+            </p>
+            <a href="#top">Back to top ↑</a>
           </footer>
         </div>
       </section>
 
-      <footer class="page-footer" id="page-footer">
-        <span>IdeaSignal · AI Research Studio</span>
-        <span id="page-footer-copy">Agent 1 only · Research mode pending · No market conclusions</span>
+      <footer class="page-footer">
+        <span>PitchCheck · AI Startup Validation Platform</span>
+        <span>Active: Startup Idea Research &amp; Market Analysis · Coming Soon: Competitor Analysis &amp; Multi-Agent Orchestrator</span>
       </footer>
     </main>
   </body>

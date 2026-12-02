@@ -1,6 +1,6 @@
-"""Explicit search provider selection. LIVE mode never falls back to mock data."""
+﻿"""Explicit search provider selection. LIVE mode never falls back to mock data."""
 
-from app.core.config import ApplicationConfig
+from app.config.settings import ApplicationConfig
 from app.providers.search.base import SearchProvider
 from app.providers.search.mock import MockSearchProvider
 from app.providers.search.tavily import TavilyProvider
