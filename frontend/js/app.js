@@ -1,573 +1,718 @@
-const API_BASE = window.VALIDATOR_API_BASE || window.location.origin;
+/**
+ * PitchCheck — Unified Agent 1 + Agent 2 frontend controller.
+ * Manages shared startup submission context, independent agent execution lifecycles,
+ * duplicate-submission guards, cancel/retry UX, non-destructive error handling, and rendering.
+ */
+
+import {
+  ApiError,
+  NetworkError,
+  RequestTimeoutError,
+  checkHealth,
+  runAgent1,
+  runAgent2,
+} from "./api.js";
+import {
+  AGENT_STATUS_LABELS,
+  MAX_TARGET_CUSTOMER_LENGTH,
+  MIN_GEOGRAPHY_LENGTH,
+  MIN_IDEA_LENGTH,
+} from "./config.js";
+import { clearChildren, createBadge, el, formatLabel } from "./dom.js";
+import { renderAgent1Results, renderPipelineSteps } from "./render.js";
+import {
+  renderAgent2PipelineSteps,
+  renderCombinedSummary,
+  renderMarketAnalysisResults,
+} from "./render_market.js";
+import {
+  buildAgent1Payload,
+  buildAgent2Payload,
+  createValidationState,
+  hasAnyResults,
+  hasCompletedAgent1,
+  startNewSubmission,
+} from "./state.js";
+
+// Form elements
 const form = document.querySelector("#idea-form");
 const ideaInput = document.querySelector("#idea");
+const geographyInput = document.querySelector("#target-geography");
+const customerInput = document.querySelector("#target-customer");
 const charCount = document.querySelector("#char-count");
+const formValidationError = document.querySelector("#form-validation-error");
 const submitButton = document.querySelector("#submit-button");
-const progressMessage = document.querySelector("#progress-message");
-const progressDot = document.querySelector(".progress-summary .status-dot");
-const stageList = document.querySelector("#stage-list");
-const runError = document.querySelector("#run-error");
-const runIdElement = document.querySelector("#run-id");
+
+// Header & Hero status elements
+const modeBadge = document.querySelector("#mode-badge");
+const cardStatusText = document.querySelector("#card-status-text");
+const cardStatusDot = document.querySelector("#card-status-dot");
+
+// Shared submission context banner
+const sharedBanner = document.querySelector("#shared-idea-banner");
+const sharedIdeaId = document.querySelector("#shared-idea-id");
+const sharedIdeaText = document.querySelector("#shared-idea-text");
+const sharedIdeaTags = document.querySelector("#shared-idea-tags");
+
+// Agent 1 hub controls
+const a1StatusChip = document.querySelector("#run-status");
+const a1StatusDot = document.querySelector("#agent1-status-dot");
+const a1ProgressMessage = document.querySelector("#progress-message");
+const a1ElapsedLabel = document.querySelector("#elapsed-timer");
+const a1CancelButton = document.querySelector("#cancel-button");
+const a1RetryButton = document.querySelector("#retry-button");
+const a1ErrorBox = document.querySelector("#run-error");
+const a1ErrorText = document.querySelector("#run-error-text");
+const a1StageList = document.querySelector("#stage-list");
+
+// Agent 2 hub controls
+const a2StatusChip = document.querySelector("#agent2-run-status");
+const a2StatusDot = document.querySelector("#agent2-status-dot");
+const a2ProgressMessage = document.querySelector("#agent2-progress-message");
+const a2RunButton = document.querySelector("#run-agent2-button");
+const a2StandaloneButton = document.querySelector("#run-agent2-standalone-button");
+const a2ElapsedLabel = document.querySelector("#agent2-elapsed-timer");
+const a2CancelButton = document.querySelector("#agent2-cancel-button");
+const a2RetryButton = document.querySelector("#agent2-retry-button");
+const a2ErrorBox = document.querySelector("#agent2-run-error");
+const a2ErrorText = document.querySelector("#agent2-run-error-text");
+const a2StageList = document.querySelector("#agent2-stage-list");
+
+// Unified results & navigation elements
 const resultsSection = document.querySelector("#results");
-const ACTIVE_RUN_KEY = "ideasignal.activeRunId";
+const navResultsLink = document.querySelector("#nav-results-link");
+const navMarketLink = document.querySelector("#nav-market-link");
+const navReportLink = document.querySelector("#nav-report-link");
+const railResultsLink = document.querySelector("#rail-results-link");
+const contextIdea = document.querySelector("#context-idea");
+const contextProviderSummary = document.querySelector("#context-provider-summary");
+const a1ResultsStatusBadge = document.querySelector("#results-status-badge");
+const a2ResultsStatusBadge = document.querySelector("#agent2-results-status-badge");
+const resultsNotice = document.querySelector("#results-notice");
+const combinedSummaryGrid = document.querySelector("#combined-summary-grid");
 
-const CATEGORY_LABELS = {
-  customer_pain: "Customer pain",
-  market: "Market context",
-  direct_competitors: "Direct competitors",
-  alternatives: "Alternatives",
-  pricing: "Pricing",
-  recent_developments: "Recent developments",
-  negative_evidence: "Negative evidence",
-};
+// Dossier section wrappers & secondary CTAs
+const a1SectionsWrap = document.querySelector("#agent1-sections-wrap");
+const a1UnavailableNote = document.querySelector("#agent1-unavailable-note");
+const a2Placeholder = document.querySelector("#agent2-placeholder");
+const a2PlaceholderTitle = document.querySelector("#agent2-placeholder-title");
+const a2PlaceholderBody = document.querySelector("#agent2-placeholder-body");
+const a2PlaceholderRunButton = document.querySelector("#placeholder-run-agent2-button");
+const dossierRunAgent2Button = document.querySelector("#dossier-run-agent2-button");
+const a2Dashboard = document.querySelector("#agent2-dashboard");
 
-ideaInput.addEventListener("input", () => {
-  charCount.textContent = `${ideaInput.value.length.toLocaleString()} / 1,000`;
-});
+const state = createValidationState();
+const timers = { agent1: null, agent2: null };
 
-form.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  runError.hidden = true;
-  resultsSection.hidden = true;
-  setBusy(true);
-  setOverallState("running", "Submitting your idea to the validation service…");
-  document.querySelector("#run-status").textContent = "Submitting";
-  document.querySelector("#pipeline-empty").hidden = true;
-  stageList.replaceChildren();
-  resetStages();
-
-  const payload = {
-    idea: ideaInput.value,
-    geography: document.querySelector("#geography").value.trim() || null,
-    target_customer: document.querySelector("#target-customer").value.trim() || null,
-  };
-
-  try {
-    const response = await fetchApi(`${API_BASE}/api/v1/validations`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    const accepted = await readResponse(response);
-    sessionStorage.setItem(ACTIVE_RUN_KEY, accepted.run_id);
-    setApplicationMode(accepted.mode);
-    runIdElement.textContent = `Run ${accepted.run_id}`;
-    runIdElement.hidden = false;
-    document.querySelector("#context-run-id").textContent = accepted.run_id;
-    document.querySelector("#context-idea").textContent = payload.idea;
-    document.querySelector("#idea-card").classList.add("has-submission");
-    await pollRun(accepted.run_id);
-  } catch (error) {
-    setOverallState("failed", "The request could not be completed.");
-    document.querySelector("#run-status").textContent = "Failed";
-    if (error instanceof ConnectivityError) {
-      showConnectionError();
-    } else {
-      showError(error instanceof ApiResponseError
-        ? error.message
-        : "Something went wrong while building your research brief. Please try again.");
-    }
-    setBusy(false);
-  }
-});
-
-class ApiResponseError extends Error {}
-class ConnectivityError extends Error {}
-
-async function fetchApi(url, options) {
-  try {
-    return await fetch(url, options);
-  } catch (error) {
-    if (error instanceof TypeError) throw new ConnectivityError();
-    throw error;
-  }
+function scrollBehavior() {
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
 }
 
-async function readResponse(response) {
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const error = new ApiResponseError(body?.error?.message || `Request failed (${response.status}).`);
-    error.status = response.status;
-    throw error;
-  }
-  return body;
+function updateCharCount() {
+  const len = ideaInput.value.length;
+  charCount.textContent = `${len.toLocaleString()} characters`;
 }
 
-async function pollRun(runId) {
+function setFormError(message) {
+  if (!message) {
+    formValidationError.textContent = "";
+    formValidationError.hidden = true;
+    return;
+  }
+  formValidationError.textContent = message;
+  formValidationError.hidden = false;
+}
+
+function startTimer(key, labelNode) {
+  stopTimer(key);
   const startedAt = Date.now();
-  let continuationShown = false;
-  while (true) {
-    try {
-      const response = await fetchApi(`${API_BASE}/api/v1/validations/${encodeURIComponent(runId)}`);
-      const run = await readResponse(response);
-      renderProgress(run);
-      document.querySelector("#context-run-id").textContent = run.run_id || runId;
-      document.querySelector("#context-idea").textContent = run.request?.idea || "";
-      runIdElement.textContent = `Run ${run.run_id || runId}`;
-      runIdElement.hidden = false;
-      if (run.status === "completed") {
-        sessionStorage.removeItem(ACTIVE_RUN_KEY);
-        renderResults(run);
-        const completionMessage = run.quality === "degraded"
-          ? "Research completed with degraded coverage. Review the disclosure below."
-          : run.simulation_notice || "Research brief ready.";
-        setOverallState("done", completionMessage);
-        setBusy(false);
-        return;
-      }
-      if (["failed", "interrupted"].includes(run.status)) {
-        sessionStorage.removeItem(ACTIVE_RUN_KEY);
-        setOverallState("failed", run.error || `The run was ${run.status}.`);
-        document.querySelector("#run-status").textContent = formatLabel(run.status);
-        showError(run.error || `The run was ${run.status}. You can submit another idea.`);
-        setBusy(false);
-        return;
-      }
-    } catch (error) {
-      const transient = error instanceof ConnectivityError
-        || (error instanceof ApiResponseError && error.status >= 500);
-      if (!transient) {
-        sessionStorage.removeItem(ACTIVE_RUN_KEY);
-        showError(error instanceof ApiResponseError ? error.message : "Unable to read this run.");
-        setBusy(false);
-        return;
-      }
-      setOverallState("running", "Connection interrupted. Reconnecting to the active run…");
-    }
-    if (!continuationShown && Date.now() - startedAt >= 36_000) {
-      continuationShown = true;
-      document.querySelector("#run-status").textContent = "Still running";
-      setOverallState("running", `This run is taking longer than usual. We’ll keep checking run ${runId}; the form stays locked to prevent a duplicate submission.`);
-    }
-    await delay(1_000);
+  if (labelNode) {
+    labelNode.textContent = "Elapsed: 0s";
+    labelNode.hidden = false;
+  }
+  timers[key] = window.setInterval(() => {
+    const seconds = Math.floor((Date.now() - startedAt) / 1000);
+    if (labelNode) labelNode.textContent = `Elapsed: ${seconds}s`;
+  }, 1000);
+}
+
+function stopTimer(key) {
+  if (timers[key] !== null) {
+    window.clearInterval(timers[key]);
+    timers[key] = null;
   }
 }
 
-function renderProgress(run) {
-  setApplicationMode(run.mode);
-  document.querySelector("#run-status").textContent = formatLabel(run.status);
-  const stages = Array.isArray(run.progress) ? run.progress : [];
-  stageList.replaceChildren(...stages.map((stage, index) => {
-    const row = element("li", `pipeline-stage status-${safeStatus(stage.status)}`);
-    row.dataset.status = safeStatus(stage.status);
-    const indexNode = element("span", "stage-index", String(index + 1).padStart(2, "0"));
-    const content = element("span", "stage-content");
-    content.append(element("span", "stage-label", stage.label));
-    if (stage.detail) content.append(element("span", "stage-detail", stage.detail));
-    row.append(indexNode, content, element("span", "stage-state", formatLabel(stage.status)));
-    return row;
-  }));
-  document.querySelector("#pipeline-empty").hidden = stages.length > 0;
-  const active = stages.find((stage) => stage.status === "running");
-  if (active) setOverallState("running", active.detail || active.label);
+function setChipState(chipEl, dotEl, status, customText = null) {
+  const label = customText || AGENT_STATUS_LABELS[status] || formatLabel(status);
+  if (chipEl) {
+    chipEl.textContent = label;
+    chipEl.className = `run-state-chip state-${status}`;
+  }
+  if (dotEl) {
+    const dotStatus = status === "not_started" ? "idle" : status;
+    dotEl.className = `status-dot status-${dotStatus}`;
+  }
 }
 
-function renderResults(run) {
-  setApplicationMode(run.mode);
-  const brief = run.idea_brief;
-  if (brief) {
-    renderBrief(brief);
-    renderHypotheses(Array.isArray(brief.hypotheses) ? brief.hypotheses : []);
-  } else {
-    document.querySelector("#brief-content").replaceChildren(element("p", "empty-note", "No idea brief was returned for this run."));
-    document.querySelector("#hypotheses-content").replaceChildren();
+function setPanelError(boxEl, textEl, message) {
+  if (!boxEl || !textEl) return;
+  if (!message) {
+    textEl.textContent = "";
+    boxEl.hidden = true;
+    return;
   }
-  renderQueries(Array.isArray(run.queries) ? run.queries : []);
-  renderCoverage(Array.isArray(run.coverage) ? run.coverage : []);
-  renderSources(Array.isArray(run.sources) ? run.sources : []);
+  textEl.textContent = message;
+  boxEl.hidden = false;
+}
 
-  const notice = document.querySelector("#simulation-notice");
-  const providerMessages = (run.provider_errors || []).map((item) => item.message).filter(Boolean);
-  const qualityNotice = run.quality === "degraded"
-    ? "DEGRADED RESEARCH: some provider requests failed or source pages could not be extracted. Successful results and available snippets are retained."
-    : null;
-  notice.textContent = [run.simulation_notice, qualityNotice, ...providerMessages].filter(Boolean).join(" ");
-  notice.hidden = !notice.textContent;
-  document.querySelector("#context-run-id").textContent = run.run_id || "";
-  document.querySelector("#context-idea").textContent = run.request?.idea || "";
-  resultsSection.hidden = false;
-  document.querySelector("#nav-results-link").hidden = false;
-  document.querySelector("#rail-results-link").hidden = false;
-  document.querySelector("#results-title").focus({ preventScroll: true });
-  resultsSection.scrollIntoView({
-    behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+function formatErrorMessage(error, agentLabel) {
+  if (error?.name === "AbortError") {
+    return `${agentLabel} request was cancelled before completion.`;
+  }
+  if (error instanceof RequestTimeoutError) {
+    return error.message;
+  }
+  if (error instanceof NetworkError) {
+    return `Unable to reach the PitchCheck backend API while running ${agentLabel}. Verify the server is running and retry.`;
+  }
+  if (error instanceof ApiError) {
+    return error.message;
+  }
+  return `An unexpected error occurred while running ${agentLabel}. Please retry.`;
+}
+
+function renderSharedContextBanner() {
+  if (!sharedBanner || !state.submission) return;
+  sharedBanner.hidden = false;
+  if (sharedIdeaId) sharedIdeaId.textContent = state.submission.ideaId;
+  if (sharedIdeaText) sharedIdeaText.textContent = state.submission.idea;
+  if (sharedIdeaTags) {
+    clearChildren(sharedIdeaTags);
+    sharedIdeaTags.append(createBadge(`Geo: ${state.submission.targetGeography}`, "user"));
+    if (state.submission.targetCustomer) {
+      sharedIdeaTags.append(createBadge(`Customer: ${state.submission.targetCustomer}`, "model"));
+    }
+    if (state.agent1.result?.idea_brief?.industry) {
+      sharedIdeaTags.append(
+        createBadge(`Agent 1 Context: ${state.agent1.result.idea_brief.industry}`, "accent"),
+      );
+    }
+  }
+}
+
+function updateHeroCardStatus() {
+  const anyRunning = state.agent1.isRunning || state.agent2.isRunning;
+  const bothDone =
+    (state.agent1.status === "completed" || state.agent1.status === "partial") &&
+    (state.agent2.status === "completed" || state.agent2.status === "partial");
+
+  let dotState = "idle";
+  let text = "READY";
+  if (state.agent1.isRunning) {
+    dotState = "running";
+    text = "IDEA RESEARCH RUNNING";
+  } else if (state.agent2.isRunning) {
+    dotState = "running";
+    text = "MARKET ANALYSIS RUNNING";
+  } else if (bothDone) {
+    dotState = "completed";
+    text = "VALIDATION REPORT READY";
+  } else if (hasCompletedAgent1(state)) {
+    dotState = "completed";
+    text = "IDEA RESEARCH COMPLETE";
+  } else if (state.agent1.status === "failed" || state.agent2.status === "failed") {
+    dotState = "failed";
+    text = "ACTION NEEDED";
+  }
+
+  if (cardStatusDot) cardStatusDot.className = `status-dot status-${dotState}`;
+  if (cardStatusText) cardStatusText.textContent = text;
+
+  // Lock form inputs while any request is actively running to prevent conflicting state mutations.
+  submitButton.disabled = anyRunning;
+  ideaInput.disabled = anyRunning;
+  geographyInput.disabled = anyRunning;
+  if (customerInput) customerInput.disabled = anyRunning;
+  submitButton.firstElementChild.textContent = state.agent1.isRunning
+    ? "Running Startup Idea Research…"
+    : state.agent2.isRunning
+      ? "Running Market Analysis…"
+      : "Start Validation";
+  submitButton.setAttribute("aria-busy", String(anyRunning));
+}
+
+function updateAgent2ActionControls() {
+  const a1Ready = hasCompletedAgent1(state);
+  const a1Failed = state.agent1.status === "failed";
+  const a2Busy = state.agent2.isRunning;
+  const a1Busy = state.agent1.isRunning;
+  const hasSub = state.submission !== null;
+
+  const canRunWithContext = hasSub && a1Ready && !a1Busy && !a2Busy;
+  const canRunStandalone = hasSub && a1Failed && !a1Busy && !a2Busy;
+
+  if (a2RunButton) {
+    a2RunButton.disabled = !canRunWithContext;
+    a2RunButton.setAttribute("aria-busy", String(a2Busy));
+    const labelSpan = a2RunButton.firstElementChild;
+    if (labelSpan) {
+      if (a2Busy) {
+        labelSpan.textContent = "Running Market Analysis…";
+      } else if (state.agent2.result) {
+        labelSpan.textContent = "Re-run Market Analysis";
+      } else {
+        labelSpan.textContent = "Run Market Analysis";
+      }
+    }
+  }
+
+  if (a2StandaloneButton) {
+    a2StandaloneButton.hidden = !canRunStandalone;
+    a2StandaloneButton.disabled = a2Busy || a1Busy;
+  }
+
+  if (a2CancelButton) a2CancelButton.hidden = !a2Busy;
+  if (a2RetryButton) {
+    a2RetryButton.hidden = !(
+      state.agent2.status === "failed" &&
+      !a2Busy &&
+      hasSub &&
+      (a1Ready || state.agent2.standalone)
+    );
+  }
+
+  if (dossierRunAgent2Button) {
+    dossierRunAgent2Button.hidden = !(canRunWithContext && !state.agent2.result);
+    dossierRunAgent2Button.disabled = a2Busy;
+  }
+
+  if (a2PlaceholderRunButton) {
+    a2PlaceholderRunButton.disabled = !(canRunWithContext || canRunStandalone) || a2Busy;
+    const span = a2PlaceholderRunButton.firstElementChild;
+    if (span) {
+      span.textContent = a2Busy
+        ? "Running Market Analysis…"
+        : state.agent2.status === "failed"
+          ? "Retry Market Analysis"
+          : "Run Market Analysis";
+    }
+  }
+}
+
+function syncUnifiedDossier() {
+  const showResults = hasAnyResults(state);
+  resultsSection.hidden = !showResults;
+  navResultsLink.hidden = !showResults;
+  if (navReportLink) navReportLink.hidden = !showResults;
+  if (railResultsLink) railResultsLink.hidden = !showResults;
+  if (navMarketLink) navMarketLink.hidden = !state.agent2.result;
+
+  if (!showResults) return;
+
+  if (contextIdea && state.submission) {
+    contextIdea.textContent = state.submission.idea;
+  }
+
+  // Dual-agent status pills in sticky context bar
+  if (a1ResultsStatusBadge) {
+    const label = AGENT_STATUS_LABELS[state.agent1.status] || formatLabel(state.agent1.status);
+    a1ResultsStatusBadge.textContent = `IDEA RESEARCH: ${label.toUpperCase()}`;
+    a1ResultsStatusBadge.className = `status-pill status-pill-${state.agent1.status}`;
+  }
+  if (a2ResultsStatusBadge) {
+    const label = AGENT_STATUS_LABELS[state.agent2.status] || formatLabel(state.agent2.status);
+    a2ResultsStatusBadge.textContent = `MARKET ANALYSIS: ${label.toUpperCase()}`;
+    a2ResultsStatusBadge.className = `status-pill status-pill-${state.agent2.status}`;
+  }
+
+  // Source counts summary in sticky bar
+  if (contextProviderSummary) {
+    const parts = [];
+    if (state.agent1.result?.execution_metadata) {
+      const m1 = state.agent1.result.execution_metadata;
+      parts.push(`Idea Research: ${m1.unique_sources_count ?? 0} sources`);
+    }
+    if (state.agent2.result?.execution_metadata) {
+      const m2 = state.agent2.result.execution_metadata;
+      parts.push(`Market Analysis: ${m2.evidence_items_count ?? 0} sources`);
+    }
+    contextProviderSummary.textContent = parts.join(" · ");
+  }
+
+  if (resultsNotice) {
+    if (state.agent1.result && state.agent2.result) {
+      resultsNotice.textContent =
+        "Both active research agents have completed. Review Startup Idea Research, Market Opportunity Analysis, and your consolidated Startup Validation Report below.";
+    } else if (state.agent1.result && state.agent2.status === "failed") {
+      resultsNotice.textContent =
+        "Startup Idea Research results are preserved below. Market Analysis encountered an error—retry Market Analysis anytime from the Validation Workspace.";
+    } else if (state.agent1.result) {
+      resultsNotice.textContent =
+        "Startup Idea Research is ready below. Launch Market Analysis next to evaluate market size, growth, customer demand, and industry opportunities using the same idea.";
+    } else if (state.agent2.result) {
+      resultsNotice.textContent =
+        "Standalone Market Opportunity Analysis is ready below. You can run or retry Startup Idea Research anytime from the Validation Workspace.";
+    }
+  }
+
+  if (a1SectionsWrap) a1SectionsWrap.hidden = !state.agent1.result;
+  if (a1UnavailableNote) a1UnavailableNote.hidden = Boolean(state.agent1.result);
+
+  if (a2Dashboard) a2Dashboard.hidden = !state.agent2.result;
+  if (a2Placeholder) {
+    a2Placeholder.hidden = Boolean(state.agent2.result);
+    if (!state.agent2.result) {
+      if (state.agent2.status === "running") {
+        a2PlaceholderTitle.textContent = "Researching the market opportunity…";
+        a2PlaceholderBody.textContent =
+          "Running independent web research, extracting market figures, computing transparent TAM/SAM/SOM estimates, and organizing customer demand insights.";
+      } else if (state.agent2.status === "failed") {
+        a2PlaceholderTitle.textContent = "Market Analysis did not complete—your Idea Research is preserved.";
+        a2PlaceholderBody.textContent =
+          state.agent2.error ||
+          "You can retry Market Analysis on the same startup idea without losing your Startup Idea Research findings.";
+      } else {
+        a2PlaceholderTitle.textContent = "Ready to analyze the market opportunity.";
+        a2PlaceholderBody.textContent =
+          "Market Analysis independently researches global and target-country market sizes, growth rates, customer demand, and emerging opportunities—then computes TAM, SAM, and SOM deterministically.";
+      }
+    }
+  }
+
+  renderCombinedSummary(combinedSummaryGrid, state);
+  renderSharedContextBanner();
+}
+
+function validateSubmission() {
+  const idea = ideaInput.value.trim();
+  const target_geography = geographyInput.value.trim();
+  const target_customer = customerInput ? customerInput.value.trim() : "";
+
+  if (idea.length < MIN_IDEA_LENGTH) {
+    setFormError(
+      `Please describe your startup idea in at least ${MIN_IDEA_LENGTH} characters (currently ${idea.length}).`,
+    );
+    ideaInput.focus();
+    return null;
+  }
+
+  if (target_geography.length < MIN_GEOGRAPHY_LENGTH) {
+    setFormError(
+      `Please enter a target geography of at least ${MIN_GEOGRAPHY_LENGTH} characters (e.g., India, United States, Germany).`,
+    );
+    geographyInput.focus();
+    return null;
+  }
+
+  if (target_customer.length > MAX_TARGET_CUSTOMER_LENGTH) {
+    setFormError(
+      `Target customer segment must be at most ${MAX_TARGET_CUSTOMER_LENGTH} characters.`,
+    );
+    customerInput?.focus();
+    return null;
+  }
+
+  setFormError("");
+  return { idea, target_geography, target_customer };
+}
+
+async function executeAgent1() {
+  if (state.agent1.isRunning || state.agent2.isRunning || !state.submission) return;
+
+  const payload = buildAgent1Payload(state);
+  state.agent1.isRunning = true;
+  state.agent1.status = "running";
+  state.agent1.error = null;
+  state.agent1.result = null;
+  state.agent1.controller = new AbortController();
+
+  // Reset Agent 2 UI for this new Agent 1 run
+  setPanelError(a1ErrorBox, a1ErrorText, "");
+  setPanelError(a2ErrorBox, a2ErrorText, "");
+  a1CancelButton.hidden = false;
+  a1RetryButton.hidden = true;
+
+  setChipState(a1StatusChip, a1StatusDot, "running");
+  a1ProgressMessage.textContent =
+    "Running Startup Idea Research: clarifying your concept, planning research questions, searching public sources, and organizing evidence…";
+  renderPipelineSteps(a1StageList, "running");
+
+  setChipState(a2StatusChip, a2StatusDot, "not_started");
+  a2ProgressMessage.textContent =
+    "Waiting for Startup Idea Research to finish before unlocking Market Analysis on the same submission.";
+  renderAgent2PipelineSteps(a2StageList, "not_started");
+
+  startTimer("agent1", a1ElapsedLabel);
+  renderSharedContextBanner();
+  updateHeroCardStatus();
+  updateAgent2ActionControls();
+  syncUnifiedDossier();
+
+  document.querySelector("#research-progress")?.scrollIntoView({
+    behavior: scrollBehavior(),
     block: "start",
   });
-}
 
-function renderBrief(brief) {
-  const container = document.querySelector("#brief-content");
-  const lines = [
-    ["Original wording", brief.original_text],
-    ["Problem interpretation", brief.problem],
-    ["Solution", brief.solution],
-    ["Target customer", brief.target_customer?.value, brief.target_customer?.origin],
-    ["Geography", brief.geography?.value, brief.geography?.origin],
-    ["Industry", brief.industry],
-    ["Business model", brief.business_model],
-  ];
-  const rendered = lines
-    .filter(([, value]) => value !== null && value !== undefined && value !== "")
-    .map(([label, value, provenance]) => briefLine(label, String(value), provenance));
+  try {
+    const response = await runAgent1(payload, { signal: state.agent1.controller.signal });
+    stopTimer("agent1");
+    state.agent1.result = response;
 
-  if (Array.isArray(brief.missing_info) && brief.missing_info.length) {
-    const missing = element("div", "missing-info");
-    missing.append(element("span", "brief-label", "Open questions"));
-    const list = element("ul", "missing-list");
-    list.append(...brief.missing_info.map((item) => element("li", "", item)));
-    missing.append(list);
-    rendered.push(missing);
-  }
+    const overall = response.execution_metadata?.overall_status || "success";
+    const mappedStatus =
+      overall === "partial_success" || overall === "no_sources" ? "partial" : "completed";
+    state.agent1.status = mappedStatus;
 
-  if (Array.isArray(brief.search_keywords) && brief.search_keywords.length) {
-    const keywords = element("div", "keyword-row");
-    keywords.append(element("span", "brief-label", "Search keywords"));
-    const list = element("div", "keyword-list");
-    list.append(...brief.search_keywords.map((keyword) => element("span", "keyword-chip", keyword)));
-    keywords.append(list);
-    rendered.push(keywords);
-  }
-  container.replaceChildren(...rendered);
-}
+    renderPipelineSteps(a1StageList, "completed", response.execution_metadata);
+    renderAgent1Results(response, state.submission.idea);
 
-function briefLine(label, value, provenance = "") {
-  const wrapper = element("div", "brief-line");
-  wrapper.append(element("span", "brief-label", label));
-  const content = element("p", "brief-value", value);
-  if (provenance) content.append(element("span", "provenance", formatLabel(provenance)));
-  wrapper.append(content);
-  return wrapper;
-}
+    setChipState(a1StatusChip, a1StatusDot, mappedStatus);
+    a1ProgressMessage.textContent =
+      mappedStatus === "partial"
+        ? "Startup Idea Research partially completed (some searches failed or returned no sources). Available evidence is ready below."
+        : "Startup Idea Research completed. Review the findings below, and launch Market Analysis whenever you are ready.";
 
-function renderHypotheses(hypotheses) {
-  const container = document.querySelector("#hypotheses-content");
-  container.replaceChildren(...hypotheses.map((hypothesis, index) => {
-    const card = element("article", "hypothesis-card reveal");
-    const indexNode = element("span", "hypothesis-id", hypothesis.id);
-    const body = element("div", "hypothesis-body");
-    const title = element("div", "hypothesis-kind", formatLabel(hypothesis.kind));
-    if (hypothesis.critical) title.append(element("span", "critical-tag", "Default critical"));
-    const status = safeStatus(hypothesis.status);
-    body.append(title, element("p", "hypothesis-statement", hypothesis.statement));
-    body.append(element("span", `hypothesis-status status-${status}`, formatLabel(hypothesis.status)));
-    card.append(indexNode, body);
-    return card;
-  }));
-  observeReveals(container);
-}
+    // Unlock Agent 2 explicitly (never auto-fabricating or hiding user control)
+    a2ProgressMessage.textContent =
+      "Startup Idea Research complete. Click 'Run Market Analysis' to launch independent market sizing and opportunity research on the same idea.";
+  } catch (error) {
+    stopTimer("agent1");
+    const safeMsg = formatErrorMessage(error, "Startup Idea Research");
+    state.agent1.status = "failed";
+    state.agent1.error = safeMsg;
+    renderPipelineSteps(a1StageList, "failed");
+    setChipState(a1StatusChip, a1StatusDot, "failed", error?.name === "AbortError" ? "Cancelled" : "Failed");
+    a1ProgressMessage.textContent = "Startup Idea Research could not complete this request.";
+    setPanelError(a1ErrorBox, a1ErrorText, safeMsg);
 
-function renderCoverage(items) {
-  const container = document.querySelector("#coverage-grid");
-  container.replaceChildren(...items.map((item, index) => {
-    const card = element("article", "coverage-card reveal");
-    card.append(element("span", "coverage-index", String(index + 1).padStart(2, "0")));
-    card.append(element("h4", "coverage-name", CATEGORY_LABELS[item.category] || formatLabel(item.category)));
-    card.append(element("span", `coverage-status status-${safeStatus(item.status)}`, formatLabel(item.status)));
-    const facts = element("div", "coverage-facts");
-    facts.append(
-      coverageFact("Sources", item.source_count),
-      coverageFact("Independent clusters", item.independent_clusters),
-    );
-    card.append(facts);
-    return card;
-  }));
-  if (!items.length) container.append(element("p", "empty-note", "No category coverage was returned for this run."));
-  observeReveals(container);
-}
+    const allowRetry = !(error instanceof ApiError && error.status === 422);
+    a1RetryButton.hidden = !allowRetry;
 
-function coverageFact(label, value) {
-  const fact = element("span", "coverage-fact");
-  fact.append(element("span", "coverage-fact-value", String(value)), element("span", "coverage-fact-label", label));
-  return fact;
-}
+    // Do NOT auto-run Agent 2 on Agent 1 failure; explain standalone option honestly
+    a2ProgressMessage.textContent =
+      "Startup Idea Research failed, so Market Analysis was not started automatically. Retry above, or run Market Analysis standalone using only your submitted idea and geography.";
+  } finally {
+    state.agent1.isRunning = false;
+    state.agent1.controller = null;
+    a1CancelButton.hidden = true;
+    updateHeroCardStatus();
+    updateAgent2ActionControls();
+    syncUnifiedDossier();
 
-function renderQueries(queries) {
-  const container = document.querySelector("#query-list");
-  document.querySelector("#query-count").textContent = `${queries.length} planned`;
-  container.replaceChildren(...queries.map((query) => {
-    const row = element("li", "query-item");
-    row.append(
-      element("span", "query-category", CATEGORY_LABELS[query.category] || formatLabel(query.category)),
-      element("span", "query-round", `Round ${query.round}`),
-      element("span", "query-text", query.query),
-    );
-    return row;
-  }));
-}
-
-function renderSources(sources) {
-  const container = document.querySelector("#source-groups");
-  const groups = new Map();
-  for (const source of sources) {
-    for (const category of source.categories || []) {
-      if (!groups.has(category)) groups.set(category, []);
-      groups.get(category).push(source);
+    if (state.agent1.result) {
+      const resultsTitle = document.querySelector("#results-title");
+      if (resultsTitle) resultsTitle.focus({ preventScroll: true });
+      resultsSection.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
     }
   }
-  document.querySelector("#source-count").textContent = `${sources.length} unique source records`;
-  container.replaceChildren(...[...groups.entries()].map(([category, records]) => {
-    const group = element("section", "source-group");
-    group.append(element("h4", "source-group-title", CATEGORY_LABELS[category] || formatLabel(category)));
-    for (const source of records) group.append(sourceCard(source));
-    return group;
-  }));
-  if (!groups.size) container.append(element("p", "empty-note", "No source records were returned for this run."));
 }
 
-function sourceCard(source) {
-  const card = element("article", "source-card");
-  const heading = element("div", "source-card-heading");
-  const title = element("h5", "source-title", source.title);
-  heading.append(title);
-  if (Array.isArray(source.queries) && source.queries.length > 1) {
-    heading.append(element("span", "source-merged", "Merged duplicate"));
+async function executeAgent2({ standalone = false } = {}) {
+  if (state.agent2.isRunning || state.agent1.isRunning || !state.submission) return;
+  if (!standalone && !hasCompletedAgent1(state)) return;
+
+  const payload = buildAgent2Payload(state, { useAgent1Context: !standalone });
+  if (!payload) return;
+
+  state.agent2.isRunning = true;
+  state.agent2.status = "running";
+  state.agent2.error = null;
+  state.agent2.standalone = standalone;
+  state.agent2.controller = new AbortController();
+
+  setPanelError(a2ErrorBox, a2ErrorText, "");
+  setChipState(a2StatusChip, a2StatusDot, "running");
+  a2ProgressMessage.textContent = standalone
+    ? "Running Market Analysis standalone: researching market size, growth, demand, and opportunities directly from your submitted idea…"
+    : "Running Market Analysis: conducting independent web research, calculating TAM/SAM/SOM, and synthesizing market opportunities…";
+  renderAgent2PipelineSteps(a2StageList, "running");
+  startTimer("agent2", a2ElapsedLabel);
+
+  updateHeroCardStatus();
+  updateAgent2ActionControls();
+  syncUnifiedDossier();
+
+  try {
+    const response = await runAgent2(payload, { signal: state.agent2.controller.signal });
+    stopTimer("agent2");
+
+    // Preserve Agent 1 results completely; store and render Agent 2 response
+    state.agent2.result = response;
+    const mappedStatus =
+      response.status === "completed"
+        ? "completed"
+        : response.status === "failed"
+          ? "failed"
+          : "partial";
+    state.agent2.status = mappedStatus;
+
+    renderAgent2PipelineSteps(a2StageList, mappedStatus, response);
+    renderMarketAnalysisResults(response);
+
+    setChipState(a2StatusChip, a2StatusDot, mappedStatus);
+    if (mappedStatus === "completed") {
+      a2ProgressMessage.textContent =
+        "Market Analysis completed. Review Market Opportunity Analysis and your Startup Validation Report below.";
+    } else if (mappedStatus === "partial") {
+      a2ProgressMessage.textContent =
+        "Market Analysis partially completed. Retrieved sources and available calculations are shown below with limitations.";
+    } else {
+      a2ProgressMessage.textContent =
+        "Market Analysis could not retrieve external sources. No figures were fabricated; review limitations or retry.";
+      state.agent2.error =
+        "External market search returned no usable sources. You can retry Market Analysis without losing your Idea Research results.";
+    }
+  } catch (error) {
+    stopTimer("agent2");
+    const safeMsg = formatErrorMessage(error, "Market Analysis");
+    // IMPORTANT: Never clear or overwrite state.agent1.result when Agent 2 fails!
+    state.agent2.status = "failed";
+    state.agent2.error = safeMsg;
+    renderAgent2PipelineSteps(a2StageList, "failed");
+    setChipState(a2StatusChip, a2StatusDot, "failed", error?.name === "AbortError" ? "Cancelled" : "Failed");
+    a2ProgressMessage.textContent =
+      "Market Analysis failed. Your completed Startup Idea Research remains intact below.";
+    setPanelError(a2ErrorBox, a2ErrorText, safeMsg);
+  } finally {
+    state.agent2.isRunning = false;
+    state.agent2.controller = null;
+    updateHeroCardStatus();
+    updateAgent2ActionControls();
+    syncUnifiedDossier();
+
+    if (state.agent2.result) {
+      document.querySelector("#agent2-results")?.scrollIntoView({
+        behavior: scrollBehavior(),
+        block: "start",
+      });
+    }
   }
-  card.append(heading);
+}
 
-  const meta = [source.domain, source.source_type, source.simulated ? "simulated" : ""]
-    .filter(Boolean).map(formatLabel).join(" · ");
-  card.append(element("p", "source-meta", meta));
-
-  const details = document.createElement("details");
-  details.className = "source-details";
-  const summary = document.createElement("summary");
-  summary.append(element("span", "", "Inspect source record"), element("span", "details-icon", "+"));
-  details.append(summary);
-  const body = element("div", "source-detail-body");
-  const snippet = source.snippet ?? source.text;
-  if (snippet) {
-    body.append(element("span", "brief-label", "Search snippet"));
-    body.append(element("p", "source-text", snippet));
+async function initHealthBadge() {
+  if (!modeBadge) return;
+  const dot = modeBadge.querySelector(".pulse-dot");
+  try {
+    await checkHealth();
+    modeBadge.replaceChildren(
+      ...(dot
+        ? [dot, document.createTextNode(" LIVE API")]
+        : [document.createTextNode("LIVE API")]),
+    );
+    modeBadge.classList.add("badge-online");
+  } catch {
+    modeBadge.replaceChildren(
+      ...(dot
+        ? [dot, document.createTextNode(" API UNREACHABLE")]
+        : [document.createTextNode("API UNREACHABLE")]),
+    );
+    modeBadge.classList.add("badge-offline");
   }
-  body.append(element("span", "brief-label", `Extraction ${formatLabel(source.extraction_status || "not_attempted")}`));
-  if (source.extracted_text) {
-    body.append(element("span", "brief-label", "Extracted page content · not independently verified"));
-    body.append(element("p", "source-text", source.extracted_text));
-  }
-  if (source.extraction_error?.message) {
-    body.append(element("p", "empty-note", source.extraction_error.message));
-  }
-  const metadata = element("dl", "source-provenance");
-  appendDefinition(metadata, "Source URL", source.url, true);
-  appendDefinition(metadata, "Canonical URL", source.canonical_url, true);
-  appendDefinition(metadata, "Original query", source.query);
-  if (Array.isArray(source.queries) && source.queries.length) appendDefinition(metadata, "Matched queries", source.queries.join(" · "));
-  appendDefinition(metadata, "Cluster", source.cluster_id);
-  appendDefinition(metadata, "Retrieved", source.retrieved_at ? new Date(source.retrieved_at).toLocaleString() : "");
-  appendDefinition(metadata, "Published", source.published_at ? new Date(source.published_at).toLocaleString() : "");
-  appendDefinition(metadata, "Provider score", source.provider_score);
-  body.append(metadata);
-  details.append(body);
-  details.addEventListener("toggle", () => animateDisclosure(details));
-  card.append(details);
-  return card;
 }
 
-function appendDefinition(list, label, value, link = false) {
-  if (value === null || value === undefined || value === "") return;
-  list.append(element("dt", "", label));
-  const description = element("dd");
-  if (link) {
-    const anchor = element("a", "source-url", value);
-    anchor.href = value;
-    anchor.target = "_blank";
-    anchor.rel = "noopener noreferrer";
-    description.append(anchor);
-  } else {
-    description.textContent = value;
-  }
-  list.append(description);
-}
-
-function element(tag, className = "", text = "") {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== "") node.textContent = text;
-  return node;
-}
-
-function setOverallState(state, message) {
-  progressMessage.textContent = message;
-  progressDot.className = `status-dot status-${safeStatus(state)}`;
-}
-
-function showError(message) {
-  runError.textContent = message;
-  runError.hidden = false;
-}
-
-function showConnectionError() {
-  const backendLink = element("a", "", "http://127.0.0.1:8000");
-  backendLink.href = "http://127.0.0.1:8000";
-  runError.replaceChildren(
-    document.createTextNode("Unable to connect to the validation server. Please make sure the backend is running at "),
-    backendLink,
-    document.createTextNode(" and try again."),
-  );
-  runError.hidden = false;
-}
-
-function setBusy(busy) {
-  submitButton.disabled = busy;
-  submitButton.firstElementChild.textContent = busy ? "Building your brief…" : "Build my research brief";
-  submitButton.setAttribute("aria-busy", String(busy));
-}
-
-function resetStages() {
-  stageList.querySelectorAll(".pipeline-stage").forEach((stage) => {
-    stage.classList.remove("is-running", "is-completed", "is-failed");
-  });
-}
-
-function safeStatus(value) {
-  const allowed = new Set(["queued", "running", "completed", "done", "failed", "interrupted", "pending", "unknown", "supported", "mixed", "contradicted", "covered", "partial", "missing"]);
-  return allowed.has(value) ? value : "unknown";
-}
-
-function formatLabel(value) {
-  return String(value || "Unknown").replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
-}
-
-function observeReveals(root = document) {
-  if (!("IntersectionObserver" in window) || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  root.querySelectorAll(".reveal, .section-reveal").forEach((item) => revealObserver.observe(item));
-}
-
-const revealObserver = "IntersectionObserver" in window
-  ? new IntersectionObserver((entries, observer) => {
-    entries.forEach((entry) => {
-      if (entry.isIntersecting) {
-        entry.target.classList.add("is-visible");
-        observer.unobserve(entry.target);
-      }
-    });
-  }, { threshold: 0.12 })
-  : null;
-
-observeReveals();
-document.querySelectorAll(".query-details").forEach((details) => {
-  details.addEventListener("toggle", () => animateDisclosure(details));
+// Form & Agent 1 event wiring
+ideaInput.addEventListener("input", () => {
+  updateCharCount();
+  if (!formValidationError.hidden) setFormError("");
 });
 
-function animateDisclosure(details) {
-  if (!details.open || reducedMotion.matches || typeof details.animate !== "function") return;
-  const body = details.querySelector(".source-detail-body, .query-list");
-  body?.animate(
-    [{ opacity: 0, transform: "translateY(-5px)" }, { opacity: 1, transform: "translateY(0)" }],
-    { duration: 190, easing: "ease-out" },
-  );
-}
+geographyInput.addEventListener("input", () => {
+  if (!formValidationError.hidden) setFormError("");
+});
 
-const heroSection = document.querySelector(".hero");
+customerInput?.addEventListener("input", () => {
+  if (!formValidationError.hidden) setFormError("");
+});
+
+form.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (state.agent1.isRunning || state.agent2.isRunning) return;
+  const validated = validateSubmission();
+  if (!validated) return;
+  startNewSubmission(state, validated);
+  executeAgent1();
+});
+
+a1CancelButton?.addEventListener("click", () => {
+  if (state.agent1.controller) state.agent1.controller.abort();
+});
+
+a1RetryButton?.addEventListener("click", () => {
+  if (state.submission && !state.agent1.isRunning && !state.agent2.isRunning) {
+    executeAgent1();
+  }
+});
+
+// Agent 2 event wiring (all guarded against duplicate clicks)
+a2RunButton?.addEventListener("click", () => {
+  executeAgent2({ standalone: false });
+});
+
+dossierRunAgent2Button?.addEventListener("click", () => {
+  executeAgent2({ standalone: false });
+});
+
+a2PlaceholderRunButton?.addEventListener("click", () => {
+  const useStandalone = !hasCompletedAgent1(state) && state.agent1.status === "failed";
+  executeAgent2({ standalone: useStandalone });
+});
+
+a2StandaloneButton?.addEventListener("click", () => {
+  executeAgent2({ standalone: true });
+});
+
+a2CancelButton?.addEventListener("click", () => {
+  if (state.agent2.controller) state.agent2.controller.abort();
+});
+
+a2RetryButton?.addEventListener("click", () => {
+  executeAgent2({ standalone: state.agent2.standalone });
+});
+
+// Chapter carousel controls & reduced-motion parallax
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-let parallaxFrame = null;
-if (heroSection && !reducedMotion.matches) {
-  window.addEventListener("scroll", () => {
-    if (parallaxFrame !== null) return;
-    parallaxFrame = window.requestAnimationFrame(() => {
-      if (reducedMotion.matches) {
-        parallaxFrame = null;
-        return;
-      }
-      const bounds = heroSection.getBoundingClientRect();
-      if (bounds.bottom > 0 && bounds.top < window.innerHeight) {
-        const drift = Math.max(-16, Math.min(16, (window.innerHeight - bounds.top) * 0.018 - 9));
-        heroSection.style.setProperty("--scroll-drift", `${drift}px`);
-      }
-      parallaxFrame = null;
-    });
-  }, { passive: true });
-  reducedMotion.addEventListener("change", (event) => {
-    if (event.matches) heroSection.style.removeProperty("--scroll-drift");
-  });
-}
-
 const rail = document.querySelector("#chapter-rail");
 if (rail) {
+  const scrollCarousel = (distance) => {
+    rail.scrollBy({ left: distance, behavior: reducedMotion.matches ? "auto" : "smooth" });
+  };
   rail.addEventListener("keydown", (event) => {
     if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
       event.preventDefault();
       scrollCarousel(event.key === "ArrowRight" ? 260 : -260);
     }
   });
-  document.querySelector("#rail-prev").addEventListener("click", () => scrollCarousel(-260));
-  document.querySelector("#rail-next").addEventListener("click", () => scrollCarousel(260));
+  document.querySelector("#rail-prev")?.addEventListener("click", () => scrollCarousel(-260));
+  document.querySelector("#rail-next")?.addEventListener("click", () => scrollCarousel(260));
 }
 
-function scrollCarousel(distance) {
-  rail.scrollBy({ left: distance, behavior: reducedMotion.matches ? "auto" : "smooth" });
-}
-
-function delay(milliseconds) {
-  return new Promise((resolve) => window.setTimeout(resolve, milliseconds));
-}
-
-function setApplicationMode(mode) {
-  const isDemo = mode === "demo";
-  const badgeText = isDemo ? "DEMO MODE" : "LIVE RESEARCH";
-  for (const id of ["mode-badge", "results-mode-badge"]) {
-    const badge = document.querySelector(`#${id}`);
-    if (!badge) continue;
-    const dot = badge.querySelector(".pulse-dot");
-    badge.replaceChildren(...(dot ? [dot, document.createTextNode(` ${badgeText}`)] : [document.createTextNode(badgeText)]));
-  }
-  const modeNotice = document.querySelector("#mode-notice");
-  const sourceCardCaption = document.querySelector("#hero-source-caption");
-  if (sourceCardCaption) {
-    sourceCardCaption.textContent = isDemo
-      ? "Simulated placeholder · Not a finding"
-      : "Retrieved page · Not verified";
-  }
-  const lead = element("strong", "", isDemo ? "Offline demo. " : "Live research. ");
-  modeNotice.replaceChildren(
-    lead,
-    document.createTextNode(isDemo
-      ? "Research records are deterministic synthetic placeholders. No live search or market research is performed."
-      : "Gemini interprets the idea and Tavily retrieves public pages. Retrieval and extraction do not verify claims."),
+const heroSection = document.querySelector(".hero");
+let parallaxFrame = null;
+if (heroSection && !reducedMotion.matches) {
+  window.addEventListener(
+    "scroll",
+    () => {
+      if (parallaxFrame !== null) return;
+      parallaxFrame = window.requestAnimationFrame(() => {
+        if (!reducedMotion.matches) {
+          const bounds = heroSection.getBoundingClientRect();
+          if (bounds.bottom > 0 && bounds.top < window.innerHeight) {
+            const drift = Math.max(-16, Math.min(16, (window.innerHeight - bounds.top) * 0.018 - 9));
+            heroSection.style.setProperty("--scroll-drift", `${drift}px`);
+          }
+        }
+        parallaxFrame = null;
+      });
+    },
+    { passive: true },
   );
-  document.querySelector("#privacy-note").textContent = isDemo
-    ? "Your idea is sent only to this application. No external providers are used in DEMO mode."
-    : "Your idea is sent to Gemini for interpretation; research queries and selected public URLs are sent to Tavily.";
-  document.querySelector("#sources-eyebrow").textContent = isDemo
-    ? "SIMULATED PLACEHOLDERS · NO LIVE SOURCES"
-    : "LIVE RETRIEVAL · NOT INDEPENDENTLY VERIFIED";
-  document.querySelector("#source-explainer").textContent = isDemo
-    ? "These deterministic records demonstrate categorization and deduplication only. They are not real-world findings. Long source text is collapsed until opened."
-    : "Search snippets and extracted page text are provider-returned material, not verified evidence or findings. Long text is collapsed until opened.";
-  document.querySelector("#results-footer-copy").textContent = isDemo
-    ? "M1 covers Agent 1: Web Search and Idea Understanding. These simulated records are not market findings. Agents 2–6 and any verdict are outside this prototype."
-    : "M1 covers Agent 1: Web Search and Idea Understanding. Retrieved pages are not verified findings. Agents 2–6 and any verdict are outside this prototype.";
-  document.querySelector("#page-footer-copy").textContent = isDemo
-    ? "Agent 1 only · Synthetic demo · No market conclusions"
-    : "Agent 1 only · Live retrieval · No claim verification or market conclusions";
 }
 
-function resumeActiveRun() {
-  const runId = sessionStorage.getItem(ACTIVE_RUN_KEY);
-  if (!runId) return;
-  setBusy(true);
-  runIdElement.textContent = `Run ${runId}`;
-  runIdElement.hidden = false;
-  document.querySelector("#context-run-id").textContent = runId;
-  document.querySelector("#run-status").textContent = "Reconnecting";
-  setOverallState("running", `Reconnecting to active run ${runId}…`);
-  document.querySelector("#pipeline-empty").hidden = true;
-  pollRun(runId).catch(() => {
-    // pollRun handles transient failures internally; this is a final defensive guard.
-    setOverallState("running", `Run ${runId} is still active. Keep this page open while status reconnects.`);
-  });
-}
-
-async function loadApplicationMode() {
-  try {
-    const response = await fetchApi(`${API_BASE}/api/v1/health`);
-    const health = await readResponse(response);
-    setApplicationMode(String(health.mode || "").toLowerCase());
-  } catch {
-    document.querySelector("#mode-badge").lastChild.textContent = " MODE UNKNOWN";
-    document.querySelector("#mode-notice").textContent = "Connect to the validation server to confirm provider mode.";
-  }
-}
-
-loadApplicationMode();
-resumeActiveRun();
+// Initial state
+updateCharCount();
+renderPipelineSteps(a1StageList, "idle");
+renderAgent2PipelineSteps(a2StageList, "not_started");
+updateHeroCardStatus();
+updateAgent2ActionControls();
+initHealthBadge();

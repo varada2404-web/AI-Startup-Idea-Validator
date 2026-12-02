@@ -1,4 +1,4 @@
-"""Gemini provider for competitor analysis — reasons over live search snippets."""
+﻿"""Gemini provider for competitor analysis â€” reasons over live search snippets."""
 
 import asyncio
 import json
@@ -8,7 +8,7 @@ from typing import Any
 from google.genai import types
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.core.config import ApplicationConfig
+from app.config.settings import ApplicationConfig
 from app.providers.llm.errors import ProviderFailure
 from app.schemas.contracts import ProviderError
 

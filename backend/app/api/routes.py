@@ -7,8 +7,8 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
-from app.agents.competitor_discovery import CompetitorDiscoveryAgent
-from app.agents.competitor_discovery.schemas import CompetitorReport
+from app.agents.competitor_analysis import CompetitorDiscoveryAgent
+from app.agents.competitor_analysis.schemas import CompetitorReport
 from app.pipeline.runner import PIPELINE_STAGES, PipelineRunner
 from app.pipeline.store import RunStore
 from app.schemas.contracts import (
@@ -138,4 +138,10 @@ async def get_validation(run_id: str, request: Request) -> ValidationRun:
 @router.get("/health")
 async def health(request: Request) -> dict[str, str | bool]:
     mode = request.app.state.config.mode
-    return {"status": "ok", "mode": mode.upper(), "live_research": mode == "live"}
+    return {
+        "status": "ok",
+        "mode": mode.upper(),
+        "live_research": mode == "live",
+        "message": "AI Startup Idea Validator API is running",
+        "agent1_endpoint": "/api/v1/agent1/run",
+    }

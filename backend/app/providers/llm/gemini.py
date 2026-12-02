@@ -1,4 +1,4 @@
-"""Asynchronous Gemini implementation for Agent 1 idea understanding."""
+﻿"""Asynchronous Gemini implementation for Agent 1 idea understanding."""
 
 import asyncio
 import hashlib
@@ -9,7 +9,7 @@ from typing import Any
 from google.genai import types
 from pydantic import ConfigDict, ValidationError
 
-from app.core.config import ApplicationConfig
+from app.config.settings import ApplicationConfig
 from app.providers.llm.errors import ProviderFailure
 from app.schemas.contracts import (
     IdeaBrief,
