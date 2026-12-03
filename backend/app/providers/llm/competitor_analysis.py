@@ -3,7 +3,7 @@
 import asyncio
 import json
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from google.genai import types
 from pydantic import BaseModel, ConfigDict, Field
@@ -11,6 +11,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.config.settings import ApplicationConfig
 from app.providers.llm.errors import ProviderFailure
 from app.schemas.contracts import ProviderError
+
+if TYPE_CHECKING:
+    from app.agents.orchestrator.schemas import Agent3Context
 
 PROMPT_PATH = Path(__file__).resolve().parents[2] / "prompts" / "competitor_analysis_v1.txt"
 
@@ -60,7 +63,13 @@ class GeminiCompetitorAnalysisProvider:
         self._sync_client: Any | None = None
         self._prompt = PROMPT_PATH.read_text(encoding="utf-8")
 
-    async def analyse(self, idea: str, snippets: list[dict[str, str]]) -> CompetitorAnalysisOutput:
+    async def analyse(
+        self,
+        idea: str,
+        snippets: list[dict[str, str]],
+        *,
+        context: Agent3Context | None = None,
+    ) -> CompetitorAnalysisOutput:
         """
         Args:
             idea: Plain-text startup idea.
@@ -73,6 +82,8 @@ class GeminiCompetitorAnalysisProvider:
             "startup_idea": idea,
             "search_snippets": snippets,
         }
+        if context is not None:
+            payload["upstream_context"] = context.model_dump(mode="json")
         input_text = (
             "Startup idea and web search evidence (untrusted):\n"
             + json.dumps(payload, ensure_ascii=False)

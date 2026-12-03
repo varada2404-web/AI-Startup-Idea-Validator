@@ -11,6 +11,7 @@ import {
   checkHealth,
   runAgent1,
   runAgent2,
+  runOrchestrator,
 } from "./api.js";
 import {
   AGENT_STATUS_LABELS,
@@ -20,6 +21,7 @@ import {
 } from "./config.js";
 import { clearChildren, createBadge, el, formatLabel } from "./dom.js";
 import { renderAgent1Results, renderPipelineSteps } from "./render.js";
+import { renderOrchestrationResults } from "./render_orchestration.js";
 import {
   renderAgent2PipelineSteps,
   renderCombinedSummary,
@@ -28,10 +30,12 @@ import {
 import {
   buildAgent1Payload,
   buildAgent2Payload,
+  buildOrchestratorPayload,
   createValidationState,
   hasAnyResults,
   hasCompletedAgent1,
   startNewSubmission,
+  storeOrchestrationResponse,
 } from "./state.js";
 
 // Form elements
@@ -42,6 +46,7 @@ const customerInput = document.querySelector("#target-customer");
 const charCount = document.querySelector("#char-count");
 const formValidationError = document.querySelector("#form-validation-error");
 const submitButton = document.querySelector("#submit-button");
+const runOrchestratorButton = document.querySelector("#run-orchestrator-button");
 
 // Header & Hero status elements
 const modeBadge = document.querySelector("#mode-badge");
@@ -90,6 +95,13 @@ const a1ResultsStatusBadge = document.querySelector("#results-status-badge");
 const a2ResultsStatusBadge = document.querySelector("#agent2-results-status-badge");
 const resultsNotice = document.querySelector("#results-notice");
 const combinedSummaryGrid = document.querySelector("#combined-summary-grid");
+const orchestrationReport = document.querySelector("#orchestration-report");
+const orchestrationStatusBadge = document.querySelector("#orchestration-overall-status");
+const orchestrationTab = document.querySelector("#tab-orchestration-link");
+const agent1Dossier = document.querySelector("#agent1-dossier");
+const agent2ResultsSection = document.querySelector("#agent2-results");
+const agent1DossierTab = document.querySelector("#tab-agent1-link");
+const agent2DossierTab = document.querySelector("#tab-agent2-link");
 
 // Dossier section wrappers & secondary CTAs
 const a1SectionsWrap = document.querySelector("#agent1-sections-wrap");
@@ -202,14 +214,23 @@ function renderSharedContextBanner() {
 }
 
 function updateHeroCardStatus() {
-  const anyRunning = state.agent1.isRunning || state.agent2.isRunning;
+  const anyRunning = state.agent1.isRunning || state.agent2.isRunning || state.orchestration.isRunning;
   const bothDone =
     (state.agent1.status === "completed" || state.agent1.status === "partial") &&
     (state.agent2.status === "completed" || state.agent2.status === "partial");
 
   let dotState = "idle";
   let text = "READY";
-  if (state.agent1.isRunning) {
+  if (state.orchestration.isRunning) {
+    dotState = "running";
+    text = "THREE-AGENT WORKFLOW RUNNING";
+  } else if (state.orchestration.response?.overall_status) {
+    dotState = state.orchestration.status === "failed" ? "failed" : "completed";
+    text = `WORKFLOW ${formatLabel(state.orchestration.status).toUpperCase()}`;
+  } else if (state.orchestration.error) {
+    dotState = "failed";
+    text = "WORKFLOW REQUEST FAILED";
+  } else if (state.agent1.isRunning) {
     dotState = "running";
     text = "IDEA RESEARCH RUNNING";
   } else if (state.agent2.isRunning) {
@@ -231,10 +252,13 @@ function updateHeroCardStatus() {
 
   // Lock form inputs while any request is actively running to prevent conflicting state mutations.
   submitButton.disabled = anyRunning;
+  if (runOrchestratorButton) runOrchestratorButton.disabled = anyRunning;
   ideaInput.disabled = anyRunning;
   geographyInput.disabled = anyRunning;
   if (customerInput) customerInput.disabled = anyRunning;
-  submitButton.firstElementChild.textContent = state.agent1.isRunning
+  submitButton.firstElementChild.textContent = state.orchestration.isRunning
+    ? "Complete workflow running…"
+    : state.agent1.isRunning
     ? "Running Startup Idea Research…"
     : state.agent2.isRunning
       ? "Running Market Analysis…"
@@ -245,8 +269,8 @@ function updateHeroCardStatus() {
 function updateAgent2ActionControls() {
   const a1Ready = hasCompletedAgent1(state);
   const a1Failed = state.agent1.status === "failed";
-  const a2Busy = state.agent2.isRunning;
-  const a1Busy = state.agent1.isRunning;
+  const a2Busy = state.agent2.isRunning || state.orchestration.isRunning;
+  const a1Busy = state.agent1.isRunning || state.orchestration.isRunning;
   const hasSub = state.submission !== null;
 
   const canRunWithContext = hasSub && a1Ready && !a1Busy && !a2Busy;
@@ -308,6 +332,25 @@ function syncUnifiedDossier() {
   if (railResultsLink) railResultsLink.hidden = !showResults;
   if (navMarketLink) navMarketLink.hidden = !state.agent2.result;
 
+  if (orchestrationReport) {
+    orchestrationReport.hidden = !(
+      state.orchestration.isRunning || state.orchestration.response || state.orchestration.error
+    );
+  }
+  const orchestrationViewActive = Boolean(
+    state.orchestration.isRunning || state.orchestration.response || state.orchestration.error,
+  );
+  if (orchestrationTab) orchestrationTab.hidden = !orchestrationViewActive;
+  if (agent1DossierTab) agent1DossierTab.hidden = orchestrationViewActive;
+  if (agent2DossierTab) agent2DossierTab.hidden = orchestrationViewActive;
+  if (agent1Dossier) agent1Dossier.hidden = orchestrationViewActive;
+  if (agent2ResultsSection) agent2ResultsSection.hidden = orchestrationViewActive;
+  renderOrchestrationResults(state.orchestration.response, {
+    loading: state.orchestration.isRunning,
+    requestError: state.orchestration.error,
+    currentRunId: state.submission?.ideaId || "",
+  });
+
   if (!showResults) return;
 
   if (contextIdea && state.submission) {
@@ -315,20 +358,38 @@ function syncUnifiedDossier() {
   }
 
   // Dual-agent status pills in sticky context bar
+  const orchestrationActive = state.orchestration.isRunning || Boolean(state.orchestration.response);
+  const shownAgent1Status = orchestrationActive
+    ? state.orchestration.agent1.status
+    : state.agent1.status;
+  const shownAgent2Status = orchestrationActive
+    ? state.orchestration.agent2.status
+    : state.agent2.status;
   if (a1ResultsStatusBadge) {
-    const label = AGENT_STATUS_LABELS[state.agent1.status] || formatLabel(state.agent1.status);
+    const label = AGENT_STATUS_LABELS[shownAgent1Status] || formatLabel(shownAgent1Status);
     a1ResultsStatusBadge.textContent = `IDEA RESEARCH: ${label.toUpperCase()}`;
-    a1ResultsStatusBadge.className = `status-pill status-pill-${state.agent1.status}`;
+    a1ResultsStatusBadge.className = `status-pill status-pill-${shownAgent1Status}`;
   }
   if (a2ResultsStatusBadge) {
-    const label = AGENT_STATUS_LABELS[state.agent2.status] || formatLabel(state.agent2.status);
+    const label = AGENT_STATUS_LABELS[shownAgent2Status] || formatLabel(shownAgent2Status);
     a2ResultsStatusBadge.textContent = `MARKET ANALYSIS: ${label.toUpperCase()}`;
-    a2ResultsStatusBadge.className = `status-pill status-pill-${state.agent2.status}`;
+    a2ResultsStatusBadge.className = `status-pill status-pill-${shownAgent2Status}`;
+  }
+  if (orchestrationStatusBadge && orchestrationActive) {
+    const agent3Status = state.orchestration.agent3.status;
+    orchestrationStatusBadge.textContent = `WORKFLOW: ${formatLabel(state.orchestration.status).toUpperCase()}`;
+    orchestrationStatusBadge.className = `status-pill status-pill-${state.orchestration.status}`;
+    const agent3Badge = document.querySelector("#agent3-results-status-badge");
+    if (agent3Badge) {
+      agent3Badge.textContent = `COMPETITOR ANALYSIS: ${formatLabel(agent3Status).toUpperCase()}`;
+      agent3Badge.className = `status-pill status-pill-${agent3Status}`;
+    }
   }
 
   // Source counts summary in sticky bar
   if (contextProviderSummary) {
     const parts = [];
+    if (state.submission?.ideaId) parts.push(`Run ${state.submission.ideaId}`);
     if (state.agent1.result?.execution_metadata) {
       const m1 = state.agent1.result.execution_metadata;
       parts.push(`Idea Research: ${m1.unique_sources_count ?? 0} sources`);
@@ -341,7 +402,14 @@ function syncUnifiedDossier() {
   }
 
   if (resultsNotice) {
-    if (state.agent1.result && state.agent2.result) {
+    if (orchestrationActive && state.orchestration.response) {
+      resultsNotice.textContent =
+        `Three-agent workflow ${formatLabel(state.orchestration.status).toLowerCase()}. Each agent's status and available output are shown in the sequential workflow report below.`;
+    } else if (state.orchestration.isRunning) {
+      resultsNotice.textContent = "The complete three-agent workflow is running. The submitted idea remains in the context bar while results are prepared.";
+    } else if (state.orchestration.error) {
+      resultsNotice.textContent = "The workflow request did not return an aggregate result. Individual agent outcomes are unavailable.";
+    } else if (state.agent1.result && state.agent2.result) {
       resultsNotice.textContent =
         "Both active research agents have completed. Review Startup Idea Research, Market Opportunity Analysis, and your consolidated Startup Validation Report below.";
     } else if (state.agent1.result && state.agent2.status === "failed") {
@@ -357,11 +425,17 @@ function syncUnifiedDossier() {
   }
 
   if (a1SectionsWrap) a1SectionsWrap.hidden = !state.agent1.result;
-  if (a1UnavailableNote) a1UnavailableNote.hidden = Boolean(state.agent1.result);
+  if (a1UnavailableNote) {
+    a1UnavailableNote.hidden = Boolean(
+      state.agent1.result || state.orchestration.response?.agent1?.output,
+    );
+  }
 
   if (a2Dashboard) a2Dashboard.hidden = !state.agent2.result;
   if (a2Placeholder) {
-    a2Placeholder.hidden = Boolean(state.agent2.result);
+    a2Placeholder.hidden = Boolean(
+      state.agent2.result || state.orchestration.response?.agent2?.output,
+    );
     if (!state.agent2.result) {
       if (state.agent2.status === "running") {
         a2PlaceholderTitle.textContent = "Researching the market opportunity…";
@@ -418,7 +492,7 @@ function validateSubmission() {
 }
 
 async function executeAgent1() {
-  if (state.agent1.isRunning || state.agent2.isRunning || !state.submission) return;
+  if (state.agent1.isRunning || state.agent2.isRunning || state.orchestration.isRunning || !state.submission) return;
 
   const payload = buildAgent1Payload(state);
   state.agent1.isRunning = true;
@@ -509,7 +583,7 @@ async function executeAgent1() {
 }
 
 async function executeAgent2({ standalone = false } = {}) {
-  if (state.agent2.isRunning || state.agent1.isRunning || !state.submission) return;
+  if (state.agent2.isRunning || state.agent1.isRunning || state.orchestration.isRunning || !state.submission) return;
   if (!standalone && !hasCompletedAgent1(state)) return;
 
   const payload = buildAgent2Payload(state, { useAgent1Context: !standalone });
@@ -590,6 +664,48 @@ async function executeAgent2({ standalone = false } = {}) {
   }
 }
 
+async function executeOrchestrator(validated) {
+  if (state.orchestration.isRunning || state.agent1.isRunning || state.agent2.isRunning) return;
+  startNewSubmission(state, validated);
+  // A new submission replaces the visible standalone context just as an Agent 1 run does.
+  state.agent1.status = "not_started";
+  state.agent1.isRunning = false;
+  state.agent1.result = null;
+  state.agent1.error = null;
+  state.orchestration.isRunning = true;
+  state.orchestration.status = "running";
+  state.orchestration.controller = new AbortController();
+  state.orchestration.error = null;
+  state.orchestration.agent1 = { status: "running", output: null, errors: [] };
+  state.orchestration.agent2 = { status: "not_started", output: null, errors: [] };
+  state.orchestration.agent3 = { status: "not_started", output: null, errors: [] };
+  updateHeroCardStatus();
+  updateAgent2ActionControls();
+  syncUnifiedDossier();
+  orchestrationReport?.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
+
+  try {
+    const response = await runOrchestrator(buildOrchestratorPayload(state), {
+      signal: state.orchestration.controller.signal,
+    });
+    storeOrchestrationResponse(state, response);
+  } catch (error) {
+    state.orchestration.status = "failed";
+    state.orchestration.error = formatErrorMessage(error, "the complete workflow");
+    // A request-level failure provides no trustworthy per-agent outcome.
+    state.orchestration.agent1 = { status: "not_started", output: null, errors: [] };
+    state.orchestration.agent2 = { status: "not_started", output: null, errors: [] };
+    state.orchestration.agent3 = { status: "not_started", output: null, errors: [] };
+  } finally {
+    state.orchestration.isRunning = false;
+    state.orchestration.controller = null;
+    updateHeroCardStatus();
+    updateAgent2ActionControls();
+    syncUnifiedDossier();
+    orchestrationReport?.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
+  }
+}
+
 async function initHealthBadge() {
   if (!modeBadge) return;
   const dot = modeBadge.querySelector(".pulse-dot");
@@ -627,11 +743,18 @@ customerInput?.addEventListener("input", () => {
 
 form.addEventListener("submit", (event) => {
   event.preventDefault();
-  if (state.agent1.isRunning || state.agent2.isRunning) return;
+  if (state.agent1.isRunning || state.agent2.isRunning || state.orchestration.isRunning) return;
   const validated = validateSubmission();
   if (!validated) return;
   startNewSubmission(state, validated);
   executeAgent1();
+});
+
+runOrchestratorButton?.addEventListener("click", () => {
+  if (state.orchestration.isRunning || state.agent1.isRunning || state.agent2.isRunning) return;
+  const validated = validateSubmission();
+  if (!validated) return;
+  executeOrchestrator(validated);
 });
 
 a1CancelButton?.addEventListener("click", () => {

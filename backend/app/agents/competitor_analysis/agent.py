@@ -13,6 +13,8 @@ In DEMO mode: MockSearchProvider returns placeholder results and rule-based
 helpers extract a minimal structure (no network calls, no LLM calls).
 """
 
+from __future__ import annotations
+
 from datetime import datetime
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
@@ -21,6 +23,7 @@ from app.agents.competitor_analysis.schemas import CompetitorProfile, Competitor
 from app.providers.search.base import SearchProvider
 
 if TYPE_CHECKING:
+    from app.agents.orchestrator.schemas import Agent3Context
     from app.providers.llm.competitor_analysis import GeminiCompetitorAnalysisProvider
 
 # ---------------------------------------------------------------------------
@@ -70,12 +73,14 @@ class CompetitorDiscoveryAgent:
     def __init__(
         self,
         search_provider: SearchProvider,
-        llm_provider: "GeminiCompetitorAnalysisProvider | None" = None,
+        llm_provider: GeminiCompetitorAnalysisProvider | None = None,
     ) -> None:
         self._search = search_provider
         self._llm = llm_provider
 
-    async def run(self, idea: str) -> CompetitorReport:
+    async def run(
+        self, idea: str, *, context: Agent3Context | None = None
+    ) -> CompetitorReport:
         """
         Run competitor discovery for the given startup idea.
 
@@ -105,7 +110,9 @@ class CompetitorDiscoveryAgent:
         # In live mode, hand all snippets to Gemini for analysis.
         if self._llm is not None and all_results:
             try:
-                return await self._run_llm_analysis(idea, all_results, queries_used, errors)
+                return await self._run_llm_analysis(
+                    idea, all_results, queries_used, errors, context=context
+                )
             except Exception as exc:  # noqa: BLE001
                 # If the LLM call fails, record the error and fall through to
                 # rule-based extraction so the endpoint still returns something.
@@ -124,6 +131,8 @@ class CompetitorDiscoveryAgent:
         all_results: list,
         queries_used: list[str],
         errors: list[str],
+        *,
+        context: Agent3Context | None = None,
     ) -> CompetitorReport:
         """Pass search snippets to Gemini and map its output to CompetitorReport."""
         snippets = [
@@ -136,7 +145,12 @@ class CompetitorDiscoveryAgent:
             for r in all_results
         ]
 
-        analysis = await self._llm.analyse(idea, snippets)  # type: ignore[union-attr]
+        if context is None:
+            analysis = await self._llm.analyse(idea, snippets)  # type: ignore[union-attr]
+        else:
+            analysis = await self._llm.analyse(  # type: ignore[union-attr]
+                idea, snippets, context=context
+            )
 
         competitors = [
             CompetitorProfile(
