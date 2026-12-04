@@ -6,6 +6,9 @@ analysis as valid JSON matching the required response schema.
 Rules:
 - Base ALL claims on the provided search snippets. Do not invent facts, URLs, or company
   names that are not present in the evidence.
+- Keep `url` as the competitor's official website when it appears in the snippets. Keep
+  `source_urls` separate: include only URLs copied exactly from snippets that support this
+  competitor. Do not put an inferred or guessed company URL in `source_urls`.
 - If a competitor appears in multiple snippets, merge the evidence into one entry.
 - For each competitor extract: name, url (if present in snippets), a plain-language
   description, up to three key offerings, up to two strengths, and up to two weaknesses.

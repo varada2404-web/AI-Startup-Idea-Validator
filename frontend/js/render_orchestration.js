@@ -157,21 +157,63 @@ function renderAgent2(container, output) {
 }
 
 function renderAgent3(container, output) {
+  const searchStatus = output?.search_status || "unknown";
+  if (searchStatus === "failed") {
+    container.append(
+      el(
+        "p",
+        "orchestration-error-list",
+        "Competitor search failed. No conclusion about the competitive landscape can be drawn.",
+      ),
+    );
+  } else if (searchStatus === "partial") {
+    container.append(
+      el(
+        "p",
+        "orchestration-fallback-note",
+        "Competitor search coverage was partial. Available profiles are limited to retrieved results and may omit relevant alternatives.",
+      ),
+    );
+  }
+
   const competitors = Array.isArray(output?.competitors) ? output.competitors : [];
   if (!competitors.length) {
-    container.append(el("p", "empty-note", "Agent 3 returned no competitor profiles."));
+    const emptyMessage = {
+      succeeded: "Searches completed, but no usable competitor evidence was found. This does not establish that competitors are absent.",
+      partial: "Some searches failed and no usable competitor evidence was returned. The competitive landscape remains unassessed.",
+      failed: "No competitor result is available because the search stage failed.",
+      unknown: "No competitor profiles were returned; there is not enough information to assess the competitive landscape.",
+    }[searchStatus] || "No competitor profiles were returned; the competitive landscape remains unassessed.";
+    container.append(el("p", "empty-note", emptyMessage));
   }
   for (const competitor of competitors) {
+    if (!competitor || typeof competitor !== "object") continue;
     const card = el("article", "orchestration-detail-card");
-    const heading = el("h4", "orchestration-subtitle");
-    heading.append(createExternalLink(competitor.url, competitor.name || competitor.url || "Competitor"));
-    card.append(heading);
+    card.append(el("h4", "orchestration-subtitle", competitor.name || "Competitor profile"));
+    if (competitor.url) {
+      const website = el("p", "orchestration-website");
+      website.append(el("span", "orchestration-field-label", "Competitor website (not supporting evidence): "));
+      website.append(createExternalLink(competitor.url, competitor.url));
+      card.append(website);
+    }
     appendField(card, "Domain", competitor.domain);
     appendField(card, "Description", competitor.description);
     appendField(card, "Offerings", competitor.offerings);
     appendField(card, "Strengths", competitor.strengths);
     appendField(card, "Weaknesses", competitor.weaknesses);
-    renderSources(card, (competitor.source_urls || []).map((url) => ({ url, title: url })));
+    const sourceUrls = Array.isArray(competitor.source_urls) ? competitor.source_urls : [];
+    if (sourceUrls.length) {
+      card.append(el("h5", "orchestration-subtitle", "Supporting sources from retrieved evidence"));
+      renderSources(card, sourceUrls.map((url) => ({ url, title: url })));
+    } else {
+      card.append(
+        el(
+          "p",
+          "orchestration-fallback-note",
+          "No supporting URL matched retrieved evidence. Treat this profile as an unverified lead.",
+        ),
+      );
+    }
     container.append(card);
   }
   if (Array.isArray(output?.gap_analysis) && output.gap_analysis.length) {
