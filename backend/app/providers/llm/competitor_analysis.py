@@ -1,5 +1,7 @@
 ﻿"""Gemini provider for competitor analysis â€” reasons over live search snippets."""
 
+from __future__ import annotations
+
 import asyncio
 import json
 from pathlib import Path
@@ -27,7 +29,10 @@ class CompetitorProfileOutput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str
+    # Official product/company website, not automatically a citation.
     url: str = ""
+    # Supporting source URLs must be copied from the supplied retrieved snippets.
+    source_urls: list[str] = Field(default_factory=list)
     description: str = ""
     offerings: list[str] = Field(default_factory=list)
     strengths: list[str] = Field(default_factory=list)
