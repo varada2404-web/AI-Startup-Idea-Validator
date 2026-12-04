@@ -6,7 +6,12 @@
  *   - POST /api/v1/agent2/market-analysis
  */
 
-import { AGENT2_TIMEOUT_MS, ENDPOINTS, REQUEST_TIMEOUT_MS } from "./config.js";
+import {
+  AGENT2_TIMEOUT_MS,
+  ENDPOINTS,
+  ORCHESTRATOR_TIMEOUT_MS,
+  REQUEST_TIMEOUT_MS,
+} from "./config.js";
 
 export class ApiError extends Error {
   constructor(message, { status = 0, code = "api_error", details = null } = {}) {
@@ -35,7 +40,7 @@ export class RequestTimeoutError extends Error {
 }
 
 function extractApiError(body, status) {
-  const detail = body?.detail;
+  const detail = body?.detail ?? body?.error;
 
   // FastAPI 422 validation error list
   if (Array.isArray(detail) && detail.length > 0) {
@@ -60,7 +65,7 @@ function extractApiError(body, status) {
       detail.message || `Request failed with HTTP ${status}.`,
       {
         status,
-        code: detail.error || "server_error",
+        code: detail.error || detail.code || "server_error",
         details: detail,
       },
     );
@@ -170,4 +175,43 @@ export async function runAgent2(payload, { signal = null } = {}) {
     timeoutMessage:
       "The Agent 2 market analysis run exceeded the client timeout. External search or LLM providers may be slow—please retry.",
   });
+}
+
+export async function runOrchestrator(
+  { run_id, idea, target_geography, target_customer },
+  { signal = null } = {},
+) {
+  const body = { idea, target_geography };
+  if (run_id) body.run_id = run_id;
+  if (typeof target_customer === "string" && target_customer.trim()) {
+    body.target_customer = target_customer.trim();
+  }
+  const response = await fetchJson(ENDPOINTS.orchestratorRun, {
+    method: "POST",
+    body,
+    signal,
+    timeoutMs: ORCHESTRATOR_TIMEOUT_MS,
+    timeoutMessage:
+      "The complete research workflow is taking longer than expected. The server may still be working; check the connection and try again later.",
+  });
+  if (
+    !response ||
+    typeof response !== "object" ||
+    typeof response.run_id !== "string" ||
+    !response.submission ||
+    !response.agent1 ||
+    !response.agent2 ||
+    !response.agent3 ||
+    typeof response.overall_status !== "string" ||
+    [response.agent1, response.agent2, response.agent3].some(
+      (agent) => typeof agent.status !== "string",
+    )
+  ) {
+    throw new ApiError("The server returned an incomplete orchestration response.", {
+      code: "invalid_orchestration_response",
+    });
+  }
+  // Return the original aggregate object intact; UI state keeps every typed output,
+  // status and safe error exactly as supplied by the API.
+  return response;
 }

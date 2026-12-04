@@ -50,12 +50,21 @@ def _normalize_domain(explicit_domain: object, url: str) -> str | None:
 
 
 def _is_valid_http_url(url: str) -> bool:
-    """Return True if url is a well-formed http or https URL with a hostname."""
+    """Accept HTTP(S), or the reserved URL namespace used for synthetic demo sources."""
     try:
         parsed = urlsplit(url)
     except ValueError:
         return False
-    return parsed.scheme.lower() in {"http", "https"} and bool(parsed.hostname)
+    if parsed.scheme.lower() in {"http", "https"} and bool(parsed.hostname):
+        return True
+    return (
+        parsed.scheme.lower() == "mock"
+        and parsed.hostname == "demo.invalid"
+        and parsed.path.startswith("/legacy/")
+        and parsed.username is None
+        and parsed.password is None
+        and parsed.port is None
+    )
 
 
 def _make_evidence_id(canonical_url: str) -> str:
@@ -185,7 +194,7 @@ class EvidencePackager:
                     PackagingError(
                         url=raw_url,
                         error_type="invalid_url",
-                        message="Skipped source record with missing or non-HTTP(S) URL.",
+                        message="Skipped source record with missing or unsupported URL.",
                     )
                 )
                 continue

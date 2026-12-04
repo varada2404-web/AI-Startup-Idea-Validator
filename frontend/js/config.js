@@ -14,10 +14,12 @@ export const ENDPOINTS = Object.freeze({
   health: `${API_BASE}/api/v1/health`,
   agent1Run: `${API_BASE}/api/v1/agent1/run`,
   agent2MarketAnalysis: `${API_BASE}/api/v1/agent2/market-analysis`,
+  orchestratorRun: `${API_BASE}/api/v1/orchestrator/run`,
 });
 
 export const REQUEST_TIMEOUT_MS = 120_000;
 export const AGENT2_TIMEOUT_MS = 150_000;
+export const ORCHESTRATOR_TIMEOUT_MS = 420_000;
 
 export const MIN_IDEA_LENGTH = 20;
 export const MIN_GEOGRAPHY_LENGTH = 2;

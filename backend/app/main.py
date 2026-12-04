@@ -10,11 +10,14 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from app.agents.competitor_analysis.agent import CompetitorDiscoveryAgent
 from app.agents.market_analysis import (
     MarketAnalysisAgent,
     MarketAnalysisRequest,
     MarketAnalysisResponse,
 )
+from app.agents.orchestrator.runner import SequentialAgentOrchestrator
+from app.agents.orchestrator.schemas import OrchestrationResponse, StartupSubmission
 from app.agents.web_search.agent1_runner import (
     Agent1Runner,
     Agent1SearchFailedError,
@@ -39,6 +42,11 @@ from app.providers.gemini import (
     GeminiUnavailableError,
 )
 from app.providers.groq import GroqProvider
+from app.providers.legacy_demo import (
+    DemoIdeaAnalyzer,
+    DemoLegacySearchProvider,
+    DemoQueryPlanner,
+)
 from app.providers.llm_router import (
     LLMAllProvidersFailedError,
     LLMExecutionMetadata,
@@ -114,6 +122,12 @@ class ApiHealthResponse(BaseModel):
         default="/api/v1/agent1/run",
         description="Primary unified Agent 1 execution endpoint.",
     )
+    mode: str = Field(default="DEMO", description="Active application mode.")
+    live_research: bool = Field(default=False, description="Whether live research is enabled.")
+    live_providers_enabled: bool = Field(
+        default=False,
+        description="Whether provider dependencies may construct or call live services.",
+    )
 
 
 def _apply_llm_metadata_headers(
@@ -128,49 +142,79 @@ def _apply_llm_metadata_headers(
     response.headers["X-LLM-Fallback-Used"] = str(metadata.fallback_used).lower()
 
 
-def get_gemini_provider() -> GeminiProvider:
-    """Dependency provider for the shared GeminiProvider instance."""
+def get_gemini_provider(request: Request) -> GeminiProvider | None:
+    """Construct Gemini only in LIVE mode; DEMO never creates an external client."""
+    if request.app.state.config.mode == "demo":
+        return None
     return GeminiProvider()
 
 
-def get_groq_provider() -> GroqProvider:
-    """Dependency provider for the shared GroqProvider fallback instance."""
+def get_groq_provider(request: Request) -> GroqProvider | None:
+    """Construct the optional Groq fallback only in LIVE mode."""
+    if request.app.state.config.mode == "demo":
+        return None
     return GroqProvider()
 
 
 def get_llm_service(
-    gemini_provider: GeminiProvider = Depends(get_gemini_provider),
-    groq_provider: GroqProvider = Depends(get_groq_provider),
-) -> LLMFallbackService:
-    """Dependency provider for the shared Gemini -> Groq LLMFallbackService."""
+    gemini_provider: GeminiProvider | None = Depends(get_gemini_provider),
+    groq_provider: GroqProvider | None = Depends(get_groq_provider),
+) -> LLMFallbackService | None:
+    """Build the LIVE Gemini -> Groq service, or return None for local DEMO providers."""
+    if gemini_provider is None:
+        return None
     return LLMFallbackService(
         primary_provider=gemini_provider,
         fallback_provider=groq_provider,
-        enable_fallback=True,
+        enable_fallback=groq_provider is not None,
     )
 
 
 def get_idea_analyzer(
-    llm_service: LLMFallbackService = Depends(get_llm_service),
-) -> IdeaAnalyzer:
-    """Dependency provider for the IdeaAnalyzer instance."""
+    request: Request,
+    llm_service: LLMFallbackService | None = Depends(get_llm_service),
+) -> IdeaAnalyzer | DemoIdeaAnalyzer:
+    """Select local deterministic interpretation in DEMO and the existing provider path in LIVE."""
+    if request.app.state.config.mode == "demo" and llm_service is None:
+        return DemoIdeaAnalyzer()
+    if llm_service is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "error": "live_provider_configuration_missing",
+                "message": "LIVE idea analysis providers are not configured.",
+            },
+        )
     return IdeaAnalyzer(llm_service=llm_service)
 
 
 def get_query_planner(
-    llm_service: LLMFallbackService = Depends(get_llm_service),
-) -> QueryPlanner:
-    """Dependency provider for the QueryPlanner instance."""
+    request: Request,
+    llm_service: LLMFallbackService | None = Depends(get_llm_service),
+) -> QueryPlanner | DemoQueryPlanner:
+    """Select local bounded planning in DEMO and the existing LLM planner in LIVE."""
+    if request.app.state.config.mode == "demo" and llm_service is None:
+        return DemoQueryPlanner()
+    if llm_service is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "error": "live_provider_configuration_missing",
+                "message": "LIVE research planning providers are not configured.",
+            },
+        )
     return QueryPlanner(llm_service=llm_service)
 
 
-def get_tavily_provider() -> TavilyProvider:
-    """Dependency provider for the TavilyProvider instance."""
+def get_tavily_provider(request: Request) -> TavilyProvider | DemoLegacySearchProvider:
+    """Select local deterministic search in DEMO and Tavily only in LIVE."""
+    if request.app.state.config.mode == "demo":
+        return DemoLegacySearchProvider()
     return TavilyProvider()
 
 
 def get_search_executor(
-    provider: TavilyProvider = Depends(get_tavily_provider),
+    provider: TavilyProvider | DemoLegacySearchProvider = Depends(get_tavily_provider),
 ) -> SearchExecutor:
     """Dependency provider for the SearchExecutor instance."""
     return SearchExecutor(provider=provider)
@@ -197,13 +241,37 @@ def get_agent1_runner(
 
 
 def get_market_analysis_agent(
-    llm_service: LLMFallbackService = Depends(get_llm_service),
-    tavily_provider: TavilyProvider = Depends(get_tavily_provider),
+    llm_service: LLMFallbackService | None = Depends(get_llm_service),
+    tavily_provider: TavilyProvider | DemoLegacySearchProvider = Depends(get_tavily_provider),
 ) -> MarketAnalysisAgent:
     """Dependency provider for the per-request Agent 2 MarketAnalysisAgent."""
     return MarketAnalysisAgent(
         llm_service=llm_service,
         tavily_provider=tavily_provider,
+    )
+
+
+def get_sequential_agent_orchestrator(
+    request: Request,
+    agent1_runner: Agent1Runner = Depends(get_agent1_runner),
+    agent2_agent: MarketAnalysisAgent = Depends(get_market_analysis_agent),
+) -> SequentialAgentOrchestrator:
+    """Build the cross-agent runner using the same Agent 1/2 dependencies as standalone routes."""
+    config = request.app.state.config
+    search_provider = request.app.state.pipeline_runner.provider
+    llm_provider = None
+    if config.mode == "live":
+        from app.providers.llm.competitor_analysis import GeminiCompetitorAnalysisProvider
+
+        llm_provider = GeminiCompetitorAnalysisProvider(config)
+    agent3_agent = CompetitorDiscoveryAgent(
+        search_provider=search_provider,
+        llm_provider=llm_provider,
+    )
+    return SequentialAgentOrchestrator(
+        agent1_runner=agent1_runner,
+        agent2_agent=agent2_agent,
+        agent3_agent=agent3_agent,
     )
 
 
@@ -217,12 +285,16 @@ def read_root(request: Request) -> Response | HealthResponse:
 
 
 @app.get("/api/v1/health", response_model=ApiHealthResponse, tags=["Health"])
-def api_health() -> ApiHealthResponse:
+def api_health(request: Request) -> ApiHealthResponse:
     """Return structured health metadata confirming the Agent 1 API is ready."""
+    mode = request.app.state.config.mode
     return ApiHealthResponse(
         status="ok",
         message="AI Startup Idea Validator API is running",
         agent1_endpoint="/api/v1/agent1/run",
+        mode=mode.upper(),
+        live_research=mode == "live",
+        live_providers_enabled=mode == "live",
     )
 
 
@@ -519,6 +591,31 @@ def run_agent2_market_analysis(
             detail={
                 "error": "internal_server_error",
                 "message": "An unexpected internal error occurred while running Agent 2.",
+            },
+        ) from exc
+
+
+@app.post(
+    "/api/v1/orchestrator/run",
+    response_model=OrchestrationResponse,
+    status_code=status.HTTP_200_OK,
+    tags=["Orchestration"],
+)
+async def run_sequential_orchestration(
+    payload: StartupSubmission,
+    orchestrator: SequentialAgentOrchestrator = Depends(get_sequential_agent_orchestrator),
+) -> OrchestrationResponse:
+    """Run Agent 1, Agent 2, and Agent 3 sequentially with typed per-agent outcomes."""
+    try:
+        return await orchestrator.run(payload)
+    except Exception as exc:
+        # Keep unexpected request-level failures safe for clients. Agent-specific
+        # failures are normally represented in the typed orchestration response.
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={
+                "code": "orchestration_request_failed",
+                "message": "The orchestration request could not be completed.",
             },
         ) from exc
 

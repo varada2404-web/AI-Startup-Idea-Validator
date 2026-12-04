@@ -35,6 +35,16 @@ export function createValidationState() {
       error: null,
       standalone: false,
     },
+    orchestration: {
+      isRunning: false,
+      status: "not_started",
+      controller: null,
+      response: null,
+      error: null,
+      agent1: { status: "not_started", output: null, errors: [] },
+      agent2: { status: "not_started", output: null, errors: [] },
+      agent3: { status: "not_started", output: null, errors: [] },
+    },
   };
 }
 
@@ -51,6 +61,14 @@ export function startNewSubmission(state, { idea, target_geography, target_custo
   state.agent2.result = null;
   state.agent2.error = null;
   state.agent2.standalone = false;
+  state.orchestration.isRunning = false;
+  state.orchestration.status = "not_started";
+  state.orchestration.controller = null;
+  state.orchestration.response = null;
+  state.orchestration.error = null;
+  for (const name of ["agent1", "agent2", "agent3"]) {
+    state.orchestration[name] = { status: "not_started", output: null, errors: [] };
+  }
   return state.submission;
 }
 
@@ -60,6 +78,33 @@ export function buildAgent1Payload(state) {
     idea: state.submission.idea,
     target_geography: state.submission.targetGeography,
   };
+}
+
+export function buildOrchestratorPayload(state) {
+  if (!state.submission) return null;
+  const payload = {
+    run_id: state.submission.ideaId,
+    idea: state.submission.idea,
+    target_geography: state.submission.targetGeography,
+  };
+  if (state.submission.targetCustomer) {
+    payload.target_customer = state.submission.targetCustomer;
+  }
+  return payload;
+}
+
+export function storeOrchestrationResponse(state, response) {
+  const orchestration = state.orchestration;
+  orchestration.response = response;
+  orchestration.status = response.overall_status;
+  for (const name of ["agent1", "agent2", "agent3"]) {
+    const result = response[name] || {};
+    orchestration[name] = {
+      status: result.status || "not_started",
+      output: result.output ?? null,
+      errors: Array.isArray(result.errors) ? result.errors : [],
+    };
+  }
 }
 
 /**
@@ -105,5 +150,11 @@ export function hasCompletedAgent1(state) {
 }
 
 export function hasAnyResults(state) {
-  return state.agent1.result !== null || state.agent2.result !== null;
+  return (
+    state.agent1.result !== null ||
+    state.agent2.result !== null ||
+    state.orchestration.response !== null ||
+    state.orchestration.isRunning ||
+    state.orchestration.error !== null
+  );
 }

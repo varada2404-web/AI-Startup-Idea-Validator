@@ -46,7 +46,7 @@
           </p>
           <p class="demo-notice">
             <strong>Research-driven insights. Transparent evidence. Structured analysis.</strong>
-            Active now: Startup Idea Research and Market Analysis. Competitor Analysis and multi-agent orchestration are coming soon.
+            Run Startup Idea Research on its own, or launch the complete sequential workflow through Competitor Analysis.
           </p>
           <a class="text-link" href="#idea-form">Validate Your Idea <span aria-hidden="true">↓</span></a>
         </div>
@@ -132,8 +132,13 @@
                 <span class="button-arrow" aria-hidden="true">↗</span>
               </button>
 
+              <button id="run-orchestrator-button" type="button" class="workflow-launch-button">
+                <span>Run complete 3-agent workflow</span>
+                <span aria-hidden="true">→</span>
+              </button>
+
               <p class="privacy-note">
-                Starts with Startup Idea Research, then unlocks independent Market Analysis using the same idea.
+                Choose a focused Agent 1 run or run Agents 1, 2, and 3 sequentially on the same idea.
               </p>
             </form>
           </div>
@@ -146,7 +151,7 @@
             <div class="chapter-rail" id="chapter-rail" role="region" aria-label="Validation stages" tabindex="0">
               <a class="rail-card" href="#research-progress"><span>01</span><span>Startup Idea<br>Research</span><b aria-hidden="true">↗</b></a>
               <a class="rail-card" href="#research-progress"><span>02</span><span>Market<br>Analysis</span><b aria-hidden="true">↗</b></a>
-              <a class="rail-card rail-card-upcoming" href="#research-progress"><span>03</span><span>Competitor Analysis<br><small>Coming Soon</small></span><b aria-hidden="true">·</b></a>
+              <a class="rail-card" href="#research-progress"><span>03</span><span>Competitor Analysis</span><b aria-hidden="true">↗</b></a>
               <a class="rail-card" id="rail-results-link" href="#combined-summary" hidden><span>04</span><span>Validation<br>Report</span><b aria-hidden="true">↗</b></a>
             </div>
             <div class="rail-controls" aria-label="Carousel controls">
@@ -270,18 +275,18 @@
               </div>
             </div>
 
-            <!-- STAGE 03: COMPETITOR ANALYSIS (COMING SOON — NON-EXECUTABLE) -->
-            <div class="pipeline-panel pipeline-panel-upcoming" id="agent3-panel" aria-label="Competitor Analysis — Coming Soon">
+            <!-- STAGE 03: COMPETITOR ANALYSIS (AVAILABLE THROUGH COMPLETE WORKFLOW) -->
+            <div class="pipeline-panel pipeline-panel-agent3" id="agent3-panel" aria-label="Competitor Analysis, available through complete workflow">
               <div class="pipeline-head">
                 <div>
-                  <span class="eyebrow">03 · PLANNED AGENT</span>
+                  <span class="eyebrow">03 · SEQUENTIAL AGENT</span>
                   <h3>Competitor Analysis</h3>
                 </div>
-                <span class="run-state-chip state-coming_soon">Coming Soon</span>
+                <span class="run-state-chip state-not_started">Full workflow</span>
               </div>
 
               <p class="agent-stage-desc">
-                Will identify competitors, compare positioning, and examine the competitive landscape.
+                Runs after Market Analysis in the complete workflow to return competitor profiles and observed gaps.
               </p>
 
               <ul class="upcoming-scope-list">
@@ -293,13 +298,13 @@
               <div class="upcoming-roadmap-note">
                 <span class="eyebrow">ALSO PLANNED</span>
                 <p>
-                  <strong>Multi-Agent Orchestrator</strong> — Will coordinate Startup Idea Research, Market Analysis, and Competitor Analysis into a unified end-to-end validation workflow.
+                  <strong>Complete workflow</strong> — Use “Run complete 3-agent workflow” above to execute all three agents sequentially.
                 </p>
               </div>
 
               <div class="pipeline-foot">
                 <span class="pipeline-foot-mark" aria-hidden="true">03</span>
-                <span>In development. Only active agents (01 &amp; 02) execute during validation runs today.</span>
+                <span>Agent 3 runs only when the complete sequential workflow is selected.</span>
               </div>
             </div>
           </div>
@@ -319,6 +324,7 @@
             <div class="context-status-cluster">
               <span class="status-pill" id="results-status-badge">IDEA RESEARCH: WAITING</span>
               <span class="status-pill status-pill-idle" id="agent2-results-status-badge">MARKET ANALYSIS: WAITING</span>
+              <span class="status-pill status-pill-not_started" id="agent3-results-status-badge">COMPETITOR ANALYSIS: WAITING</span>
             </div>
           </div>
         </div>
@@ -336,6 +342,7 @@
           <!-- NAVIGATION & MARKET ANALYSIS ACTION BAR -->
           <div class="dossier-toolbar" role="navigation" aria-label="Report section navigation">
             <div class="dossier-tabs">
+              <a class="dossier-tab" id="tab-orchestration-link" href="#orchestration-report" hidden>Complete 3-agent workflow</a>
               <a class="dossier-tab" id="tab-agent1-link" href="#agent1-dossier">01 · Startup Idea Research</a>
               <a class="dossier-tab" id="tab-agent2-link" href="#agent2-results">02 · Market Opportunity Analysis</a>
               <a class="dossier-tab" href="#combined-summary">Your Validation Report</a>
@@ -347,6 +354,19 @@
               </button>
             </div>
           </div>
+
+          <section id="orchestration-report" class="orchestration-report" aria-labelledby="orchestration-title" hidden>
+            <div class="orchestration-report-heading">
+              <div>
+                <p class="eyebrow">SEQUENTIAL RESEARCH WORKFLOW</p>
+                <h2 id="orchestration-title">Agent 1 → Agent 2 → Agent 3</h2>
+              </div>
+              <span id="orchestration-overall-status" class="status-pill status-pill-not_started">WORKFLOW: WAITING</span>
+            </div>
+            <p class="orchestration-run-id">Run ID <code id="orchestration-run-id"></code></p>
+            <p id="orchestration-notice" class="orchestration-notice" role="status" hidden></p>
+            <div id="orchestration-results" class="orchestration-results-grid"></div>
+          </section>
 
           <!-- ============================================================ -->
           <!-- SECTION D: AGENT 1 — STARTUP IDEA RESEARCH                   -->
@@ -646,7 +666,7 @@
 
       <footer class="page-footer">
         <span>PitchCheck · AI Startup Validation Platform</span>
-        <span>Active: Startup Idea Research &amp; Market Analysis · Coming Soon: Competitor Analysis &amp; Multi-Agent Orchestrator</span>
+        <span>Active: Startup Idea Research, Market Analysis &amp; sequential competitor analysis</span>
       </footer>
     </main>
   </body>

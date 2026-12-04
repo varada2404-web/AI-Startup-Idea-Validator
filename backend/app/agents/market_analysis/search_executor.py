@@ -25,12 +25,22 @@ from app.providers.tavily import (
 from app.services.deduplication import canonicalize_url
 
 
-def _is_valid_http_url(url: str) -> bool:
+def _is_valid_http_url(url: str, *, allow_demo_urls: bool = False) -> bool:
     try:
         parsed = urlparse(url.strip())
     except ValueError:
         return False
-    return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
+    if parsed.scheme in {"http", "https"} and bool(parsed.netloc):
+        return True
+    return (
+        allow_demo_urls
+        and parsed.scheme == "mock"
+        and parsed.hostname == "demo.invalid"
+        and parsed.path.startswith("/legacy/")
+        and parsed.username is None
+        and parsed.password is None
+        and parsed.port is None
+    )
 
 
 def _extract_domain(url: str) -> str | None:
@@ -123,6 +133,7 @@ class MarketSearchExecutor:
                     item=item,
                     query=planned_query.query,
                     category=planned_query.category,
+                    allow_demo_urls=bool(getattr(self._provider, "is_demo_provider", False)),
                 )
 
         ordered_hits = sorted(
@@ -152,9 +163,10 @@ class MarketSearchExecutor:
         item: TavilySearchItem,
         query: str,
         category: MarketQueryCategory,
+        allow_demo_urls: bool = False,
     ) -> None:
         url = (item.url or "").strip()
-        if not url or not _is_valid_http_url(url):
+        if not url or not _is_valid_http_url(url, allow_demo_urls=allow_demo_urls):
             return
 
         canonical = canonicalize_url(url)
