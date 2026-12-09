@@ -156,6 +156,104 @@ function renderAgent2(container, output) {
   if (!evidence.length) container.append(el("p", "empty-note", "Agent 2 returned no evidence records."));
 }
 
+function normalizeCompetitorDomain(competitor) {
+  const candidate = competitor?.domain || competitor?.url;
+  if (typeof candidate !== "string" || !candidate.trim()) return "";
+  try {
+    const hasScheme = /^[a-z][a-z\d+.-]*:\/\//i.test(candidate);
+    const url = new URL(hasScheme ? candidate : `https://${candidate}`);
+    return url.hostname.toLowerCase().replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+}
+
+function normalizeSourceIdentity(value) {
+  if (typeof value !== "string" || !value.trim()) return "";
+  try {
+    const url = new URL(value.trim());
+    return url.href;
+  } catch {
+    return value.trim();
+  }
+}
+
+function uniqueValues(values) {
+  const result = [];
+  const seen = new Set();
+  for (const value of values) {
+    if (typeof value !== "string" || !value.trim()) continue;
+    const normalized = value.trim().toLowerCase();
+    if (seen.has(normalized)) continue;
+    seen.add(normalized);
+    result.push(value.trim());
+  }
+  return result;
+}
+
+function uniqueSourceUrls(values) {
+  const seen = new Set();
+  return values.filter((value) => {
+    const key = normalizeSourceIdentity(value);
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function mergeCompetitorRecords(records) {
+  const merged = new Map();
+  records.forEach((record, index) => {
+    if (!record || typeof record !== "object") return;
+    const domain = normalizeCompetitorDomain(record);
+    const name = typeof record.name === "string" ? record.name.trim() : "";
+    const identity = domain
+      ? `domain:${domain}`
+      : name
+        ? `name:${name.toLowerCase().replace(/\s+/g, " ")}`
+        : `anonymous:${index}`;
+    const existing = merged.get(identity);
+    if (!existing) {
+      merged.set(identity, {
+        ...record,
+        source_urls: uniqueSourceUrls(
+          Array.isArray(record.source_urls) ? record.source_urls : [],
+        ),
+        offerings: Array.isArray(record.offerings)
+          ? uniqueValues(record.offerings)
+          : record.offerings,
+        strengths: Array.isArray(record.strengths)
+          ? uniqueValues(record.strengths)
+          : record.strengths,
+        weaknesses: Array.isArray(record.weaknesses)
+          ? uniqueValues(record.weaknesses)
+          : record.weaknesses,
+      });
+      return;
+    }
+
+    for (const field of ["name", "description"]) {
+      const values = uniqueValues([existing[field], record[field]]);
+      if (values.length) existing[field] = values.join(" · ");
+    }
+    for (const field of ["offerings", "strengths", "weaknesses", "source_urls"]) {
+      const previous = Array.isArray(existing[field]) ? existing[field] : [existing[field]];
+      const incoming = Array.isArray(record[field]) ? record[field] : [record[field]];
+      const values = [...previous, ...incoming].filter(
+        (value) => typeof value === "string" && value.trim(),
+      );
+      if (field === "source_urls") {
+        existing[field] = uniqueSourceUrls(values);
+      } else {
+        existing[field] = uniqueValues(values);
+      }
+    }
+    if (!existing.url && record.url) existing.url = record.url;
+    if (!existing.domain && record.domain) existing.domain = record.domain;
+  });
+  return [...merged.values()];
+}
+
 function renderAgent3(container, output) {
   const searchStatus = output?.search_status || "unknown";
   if (searchStatus === "failed") {
@@ -176,7 +274,9 @@ function renderAgent3(container, output) {
     );
   }
 
-  const competitors = Array.isArray(output?.competitors) ? output.competitors : [];
+  const competitors = mergeCompetitorRecords(
+    Array.isArray(output?.competitors) ? output.competitors : [],
+  );
   if (!competitors.length) {
     const emptyMessage = {
       succeeded: "Searches completed, but no usable competitor evidence was found. This does not establish that competitors are absent.",
