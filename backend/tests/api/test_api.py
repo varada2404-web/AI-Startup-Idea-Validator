@@ -23,6 +23,7 @@ def test_health_and_complete_validation_flow(tmp_path) -> None:
             "status": "ok",
             "mode": "DEMO",
             "live_research": False,
+            "live_providers_enabled": False,
             "message": "AI Startup Idea Validator API is running",
             "agent1_endpoint": "/api/v1/agent1/run",
         }

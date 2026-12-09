@@ -85,13 +85,23 @@ def canonicalize_url(url: str) -> str:
     return urlunsplit((scheme, netloc, path, query, ""))
 
 
-def _is_valid_http_url(url: str) -> bool:
-    """Verify the URL is a well-formed HTTP or HTTPS link with a host."""
+def _is_valid_source_url(url: str, *, allow_demo_urls: bool = False) -> bool:
+    """Accept web URLs, plus the reserved local demo source namespace when enabled."""
     try:
         parsed = urlsplit(url.strip())
     except ValueError:
         return False
-    return parsed.scheme.lower() in {"http", "https"} and bool(parsed.hostname)
+    if parsed.scheme.lower() in {"http", "https"} and bool(parsed.hostname):
+        return True
+    return (
+        allow_demo_urls
+        and parsed.scheme.lower() == "mock"
+        and parsed.hostname == "demo.invalid"
+        and parsed.path.startswith("/legacy/")
+        and parsed.username is None
+        and parsed.password is None
+        and parsed.port is None
+    )
 
 
 def _is_relevant_result(
@@ -99,11 +109,12 @@ def _is_relevant_result(
     *,
     min_content_length: int,
     min_relevance_score: float | None,
+    allow_demo_urls: bool = False,
 ) -> bool:
     """Filter empty, malformed, boilerplate, or low-relevance search hits."""
     if not item.title or not item.url or not item.content:
         return False
-    if not _is_valid_http_url(item.url):
+    if not _is_valid_source_url(item.url, allow_demo_urls=allow_demo_urls):
         return False
     if len(item.content) < min_content_length:
         return False
@@ -196,6 +207,7 @@ class SearchExecutor:
                     item,
                     min_content_length=self._min_content_length,
                     min_relevance_score=self._min_relevance_score,
+                    allow_demo_urls=bool(getattr(self._provider, "is_demo_provider", False)),
                 ):
                     continue
 

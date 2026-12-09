@@ -229,10 +229,16 @@ class MarketAnalysisRunner:
         limitations.extend(synthesis.limitations)
 
         if evidence:
-            limitations.append(
-                "Web search results retrieved via Tavily are not independently verified; "
-                "all numeric baselines should be audited against primary reports."
-            )
+            if getattr(self._tavily_provider, "is_demo_provider", False):
+                limitations.append(
+                    "DEMO MODE: Evidence items and source URLs are synthetic local placeholders; "
+                    "no live market research was performed and no market conclusions are supported."
+                )
+            else:
+                limitations.append(
+                    "Web search results retrieved via Tavily are not independently verified; "
+                    "all numeric baselines should be audited against primary reports."
+                )
 
         # Merge deterministic growth figures with evidence-grounded trends
         growth_source_ids = list(base_growth.source_ids)

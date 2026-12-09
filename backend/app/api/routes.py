@@ -142,6 +142,7 @@ async def health(request: Request) -> dict[str, str | bool]:
         "status": "ok",
         "mode": mode.upper(),
         "live_research": mode == "live",
+        "live_providers_enabled": mode == "live",
         "message": "AI Startup Idea Validator API is running",
         "agent1_endpoint": "/api/v1/agent1/run",
     }

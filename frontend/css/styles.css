@@ -355,6 +355,7 @@ details[open] > summary .details-icon { transform: rotate(45deg); }
 .agent-panels-grid-three { grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: stretch; }
 .pipeline-panel-agent2 { background: linear-gradient(150deg, #241f31, #17151d); border-color: rgba(197,163,239,.2); }
 .pipeline-panel-upcoming { background: linear-gradient(150deg, #282433, #1e1b26); border: 1px dashed rgba(210,192,235,.32); opacity: .92; display: flex; flex-direction: column; }
+.pipeline-panel-agent3 { background: linear-gradient(150deg, #282433, #1e1b26); border: 1px solid rgba(210,192,235,.28); display: flex; flex-direction: column; }
 .agent-stage-desc { margin: 0 0 14px; color: #c8c0d3; font-size: 13px; line-height: 1.55; }
 .run-state-chip.state-coming_soon { border-color: rgba(197,163,239,.34); background: rgba(255,255,255,.06); color: #cbbde0; }
 .upcoming-scope-list { display: grid; gap: 10px; margin: 4px 0 18px; padding: 14px 0 0; border-top: 1px solid rgba(255,255,255,.1); list-style: none; color: #c4bccf; font-size: 12px; line-height: 1.55; }
@@ -558,4 +559,51 @@ details[open] > summary .details-icon { transform: rotate(45deg); }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}
+
+/* Sequential orchestration additions, extending the existing dossier language. */
+.workflow-launch-button { display: flex; justify-content: space-between; align-items: center; width: 100%; margin-top: 10px; padding: 11px 15px; border: 1px solid rgba(197,163,239,.5); border-radius: 10px; background: rgba(255,255,255,.06); color: #f2ecf8; cursor: pointer; font-size: 12px; font-weight: 700; transition: background .2s ease, border-color .2s ease, transform .2s ease; }
+.workflow-launch-button:hover { border-color: var(--lavender); background: rgba(138,103,215,.2); transform: translateY(-1px); }
+.workflow-launch-button:disabled { opacity: .62; cursor: progress; transform: none; }
+.status-pill-skipped, .status-pill-not_started { background: #efebf4; color: #5c506b; border-color: #dcd4e4; }
+.status-pill-succeeded { background: #e5f1eb; color: #276359; border-color: #c0ded3; }
+.orchestration-report { margin: 28px 0 12px; padding: clamp(20px, 3vw, 34px); border: 1px solid #dfd5e8; border-radius: 20px; background: linear-gradient(145deg, #fffefa, #f6f1fa); box-shadow: var(--shadow-soft); }
+.orchestration-report-heading, .orchestration-agent-result-head, .orchestration-source-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.orchestration-report-heading h2 { margin: 2px 0 0; font: 500 clamp(24px, 3vw, 34px)/1.2 var(--serif); }
+.orchestration-run-id { margin: 12px 0; color: #655c70; font-size: 12px; overflow-wrap: anywhere; }
+.orchestration-run-id code { color: var(--violet-deep); font-size: 11px; }
+.orchestration-notice { padding: 12px 14px; border: 1px solid #e4cca2; border-radius: 10px; background: #fcf5ea; color: #784c18; font-size: 13px; }
+.orchestration-fallback-note { margin: 10px 0; padding: 9px 11px; border-left: 3px solid var(--warm); background: #fcf5ea; color: #784c18; font-size: 11px; line-height: 1.5; }
+.orchestration-results-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 18px; align-items: start; }
+.orchestration-agent-result { min-width: 0; padding: 18px; border: 1px solid #e6deec; border-radius: 15px; background: var(--paper-bright); box-shadow: 0 10px 28px rgba(48,38,65,.04); }
+.orchestration-agent-result h3 { margin: 0; font: 500 21px var(--serif); }
+.orchestration-agent-result .pill-tag { display: inline-flex; align-items: center; padding: 4px 9px; border: 1px solid #dcd4e4; border-radius: 999px; font-size: 10px; font-weight: 700; text-transform: uppercase; }
+.pill-status-succeeded { background: #e5f1eb; color: #276359; border-color: #c0ded3 !important; }
+.pill-status-partial { background: #f8edd9; color: #7c5620; border-color: #e4cca2 !important; }
+.pill-status-failed { background: #f8e5e6; color: #8c343d; border-color: #e6c6c8 !important; }
+.pill-status-skipped, .pill-status-not_started { background: #efebf4; color: #5c506b; }
+.pill-status-running { background: #ece4f8; color: #593d8c; border-color: #d3c2ee !important; }
+.orchestration-fields { display: grid; gap: 7px; margin: 14px 0; }
+.orchestration-field { display: grid; grid-template-columns: minmax(90px, .45fr) minmax(0, 1fr); gap: 10px; padding-top: 7px; border-top: 1px solid #f0ebf4; font-size: 12px; }
+.orchestration-field-label { color: #746a7e; font-size: 10px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
+.orchestration-field-value { color: #2e2836; overflow-wrap: anywhere; }
+.orchestration-subtitle { margin: 18px 0 8px; color: var(--ink); font: 500 17px/1.3 var(--serif); }
+.orchestration-detail-card, .orchestration-source-card { min-width: 0; margin: 9px 0; padding: 12px; border: 1px solid #eee8f2; border-radius: 11px; background: #fff; }
+.orchestration-detail-card h4, .orchestration-detail-card h5 { margin: 0 0 8px; }
+.orchestration-detail-card p { margin: 6px 0; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.orchestration-source-list { display: grid; gap: 8px; }
+.orchestration-source-head { justify-content: flex-start; overflow-wrap: anywhere; }
+.orchestration-source-head > a, .orchestration-detail-card h4 a { color: var(--violet-deep); font-weight: 700; overflow-wrap: anywhere; }
+.orchestration-source-details { margin-top: 8px; color: #5f5669; font-size: 12px; }
+.orchestration-source-details summary { cursor: pointer; font-weight: 700; }
+.orchestration-error-list { margin-top: 12px; padding: 10px 12px; border: 1px solid #e6c6c8; border-radius: 10px; background: #fdf3f4; color: #7e2b34; font-size: 12px; overflow-wrap: anywhere; }
+.orchestration-error-list p { margin: 4px 0; }
+
+@media (max-width: 980px) {
+  .orchestration-results-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  .orchestration-results-grid { grid-template-columns: 1fr; }
+  .orchestration-report { padding: 18px 14px; }
+  .orchestration-field { grid-template-columns: 1fr; gap: 3px; }
 }
