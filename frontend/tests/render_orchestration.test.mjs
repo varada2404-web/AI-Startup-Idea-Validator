@@ -44,6 +44,11 @@ function descendants(node) {
   return node.children.flatMap((child) => [child, ...descendants(child)]);
 }
 
+function renderedText(node) {
+  const ownText = typeof node.textContent === "string" ? node.textContent : "";
+  return ownText + node.children.map(renderedText).join("");
+}
+
 test("duplicate competitor records merge once and render each supporting URL once", () => {
   const response = {
     run_id: "render-dedupe-test",
@@ -81,6 +86,8 @@ test("duplicate competitor records merge once and render each supporting URL onc
               "https://evidence.example/report#overview",
               "https://evidence.example/report#details",
               "https://evidence.example/pricing",
+              "https://evidence.example/pricing?plan=team#monthly",
+              "https://evidence.example/pricing?plan=starter#monthly",
             ],
           },
           {
@@ -102,13 +109,35 @@ test("duplicate competitor records merge once and render each supporting URL onc
   const rendered = descendants(elements.get("#orchestration-results"));
   const competitorCards = rendered.filter((node) => node.className === "orchestration-detail-card");
   const sourceCards = rendered.filter((node) => node.className === "orchestration-source-card");
-  const competitorHeadings = rendered.filter(
-    (node) => node.tagName === "h4" && ["Acme", "ACME", "Other"].includes(node.textContent),
-  );
+  const sourceLists = rendered.filter((node) => node.className === "orchestration-source-list");
+  const competitorHeadingTexts = rendered
+    .filter((node) => node.tagName === "h4" && node.className === "orchestration-subtitle")
+    .map(renderedText);
+  const sourceHeadingTexts = rendered
+    .filter((node) => node.tagName === "h5" && node.className === "orchestration-subtitle")
+    .map(renderedText);
+  const sourceAnchors = sourceCards
+    .flatMap(descendants)
+    .filter((node) => node.tagName === "a" && node.className === "source-title-link");
+  const expectedSupportingUrls = [
+    "https://evidence.example/report#overview",
+    "https://evidence.example/report#details",
+    "https://evidence.example/pricing",
+    "https://evidence.example/pricing?plan=team#monthly",
+    "https://evidence.example/pricing?plan=starter#monthly",
+    "https://evidence.example/other",
+  ];
 
   assert.equal(competitorCards.length, 2);
-  assert.equal(competitorHeadings.length, 2);
-  assert.equal(sourceCards.length, 4);
+  assert.deepEqual(competitorHeadingTexts, ["Acme", "Other"]);
+  assert.deepEqual(sourceHeadingTexts, [
+    "Supporting sources from retrieved evidence",
+    "Supporting sources from retrieved evidence",
+  ]);
+  assert.equal(sourceLists.length, 2);
+  assert.equal(sourceCards.length, expectedSupportingUrls.length);
+  assert.deepEqual(sourceAnchors.map((anchor) => anchor.href), expectedSupportingUrls);
+  assert.deepEqual(sourceAnchors.map(renderedText), expectedSupportingUrls);
   assert.ok(rendered.some((node) => node.textContent.includes("evidence-backed planning tools.")));
   assert.ok(rendered.some((node) => node.textContent.includes("Analytics")));
   assert.ok(rendered.some((node) => node.textContent.includes("Limited integrations")));
