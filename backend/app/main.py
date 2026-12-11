@@ -268,10 +268,14 @@ def get_sequential_agent_orchestrator(
         search_provider=search_provider,
         llm_provider=llm_provider,
     )
+    from app.agents.swot_risk.agent import SWOTRiskAgent
+
+    agent4_agent = SWOTRiskAgent(search_provider=search_provider)
     return SequentialAgentOrchestrator(
         agent1_runner=agent1_runner,
         agent2_agent=agent2_agent,
         agent3_agent=agent3_agent,
+        agent4_agent=agent4_agent,
     )
 
 

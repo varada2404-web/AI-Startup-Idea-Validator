@@ -1,4 +1,4 @@
-"""Typed shared contracts for sequential Agent 1 → Agent 2 → Agent 3 runs."""
+"""Typed shared contracts for sequential Agent 1 → Agent 2 → Agent 3 → Agent 4 runs."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from app.agents.market_analysis.schemas import (
     MarketEvidenceItem,
     MarketOverview,
 )
+from app.agents.swot_risk.schemas import SWOTReport
 from app.schemas.agent1 import Agent1RunResponse
 from app.schemas.evidence import PackagedEvidence
 from app.schemas.idea import IdeaBrief
@@ -45,6 +46,7 @@ class AgentName(StrEnum):
     AGENT1 = "agent1"
     AGENT2 = "agent2"
     AGENT3 = "agent3"
+    AGENT4 = "agent4"
 
 
 class StartupSubmission(BaseModel):
@@ -117,6 +119,7 @@ class OrchestrationResponse(BaseModel):
     agent1: AgentResult[Agent1RunResponse]
     agent2: AgentResult[MarketAnalysisResponse]
     agent3: AgentResult[CompetitorReport]
+    agent4: AgentResult[SWOTReport] | None = None
     overall_status: OrchestrationStatus
 
 
