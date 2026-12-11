@@ -2,7 +2,11 @@
 Pydantic schemas for Competitor Discovery and Comparison Agent (Milestone 2).
 """
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
+
+CompetitorSearchStatus = Literal["ok", "no_results", "search_failed", "insufficient_data"]
 
 
 class CompetitorProfile(BaseModel):
@@ -22,6 +26,7 @@ class CompetitorReport(BaseModel):
     """Full output of the Competitor Discovery and Comparison Agent."""
 
     idea: str
+    status: CompetitorSearchStatus = "ok"
     competitors: list[CompetitorProfile] = Field(default_factory=list)
     gap_analysis: list[str] = Field(default_factory=list)
     summary: str = ""

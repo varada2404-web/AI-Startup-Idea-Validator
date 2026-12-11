@@ -119,6 +119,24 @@ class CompetitorDiscoveryAgent:
                 errors.append(f"LLM analysis failed, falling back to rule-based: {exc}")
 
         # Demo mode (or LLM fallback): rule-based extraction.
+        # If every query failed, return a clear search_failed status instead of
+        # a misleading "No direct competitors found" market finding.
+        total_attempted = len(queries)
+        if len(errors) == total_attempted and total_attempted > 0:
+            return CompetitorReport(
+                idea=idea,
+                status="search_failed",
+                competitors=[],
+                gap_analysis=[],
+                summary=(
+                    f"Competitor search failed for '{idea}'. "
+                    "All search queries returned errors. "
+                    "This is a data retrieval failure, not a market finding."
+                ),
+                search_queries_used=queries_used,
+                errors=errors,
+            )
+
         return self._run_rule_based(idea, all_results, queries_used, errors)
 
     # ------------------------------------------------------------------
