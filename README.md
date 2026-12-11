@@ -97,59 +97,56 @@ Features include:
 - Responsive interface.
 
 ---
-
 ## System Architecture
 
-PitchCheck uses a modular multi-agent architecture with shared infrastructure services.
+PitchCheck uses a modular multi-agent architecture with shared infrastructure services. A sequential orchestrator coordinates Agent 1, Agent 2, and Agent 3 to produce consolidated startup research results.
 
 ```text
-                    USER
-                      |
-                      v
-              PITCHCHECK FRONTEND
-                      |
-                      v
-                FASTAPI BACKEND
-                      |
-          +-----------+-----------+
-          |                       |
-          v                       v
-    AGENT 1                    AGENT 2
-  Idea Research              Market Analysis
-          |                       |
-          v                       v
-    Query Planner             Query Planner
-          |                       |
-          v                       v
-    Search Executor           Search Executor
-          |                       |
-          v                       v
-    Evidence Packaging        Evidence Extraction
-          |                       |
-          v                       v
-    Structured Results        Market Sizing
-                                  |
-                                  v
-                           Market Analysis
-                                  |
-                                  v
-                           Structured Results
-          |                       |
-          +-----------+-----------+
-                      |
-                      v
-               FRONTEND RESULTS
-                      |
-                      v
-             VALIDATION WORKSPACE
+                         USER
+                           |
+                           v
+                  PITCHCHECK FRONTEND
+                           |
+                           v
+                     FASTAPI BACKEND
+                           |
+                           v
+                 MULTI-AGENT ORCHESTRATOR
+                           |
+             +-------------+-------------+
+             |             |             |
+             v             v             v
+          AGENT 1       AGENT 2       AGENT 3
+       Idea Research  Market Analysis Competitor Analysis
+             |             |             |
+             v             v             v
+       Query Planner  Query Planner  Competitor Research
+             |             |             |
+             v             v             v
+       Search Executor Search Executor Competitor Analysis
+             |             |             |
+             v             v             v
+       Evidence       Evidence       Evidence
+       Packaging      Extraction     Grounding
+             |             |             |
+             +-------------+-------------+
+                           |
+                           v
+                  CONSOLIDATED RESULTS
+                           |
+                           v
+                    FRONTEND RESULTS
+                           |
+                           v
+                  VALIDATION WORKSPACE
 
-       SHARED INFRASTRUCTURE SERVICES
-       --------------------------------
-       LLM Fallback Service
-       Tavily Search Provider
-       Pydantic Schemas
-       Configuration Management
-       Error Handling
+             SHARED INFRASTRUCTURE SERVICES
+             --------------------------------
+             LLM Fallback Service
+             Tavily Search Provider
+             Pydantic Schemas
+             Configuration Management
+             Error Handling
 ```
 
 ### Research Workflow
