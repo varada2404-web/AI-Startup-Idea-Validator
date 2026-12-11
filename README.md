@@ -430,33 +430,45 @@ Repeat the JavaScript syntax check for the other frontend modules when making fr
 
 PitchCheck is being developed as an extensible multi-agent startup validation system.
 
-| Component                              | Status      |
-| -------------------------------------- | ----------- |
-| Agent 1 — Startup Idea Research        | Implemented |
-| Agent 2 — Market Analysis              | Implemented |
-| Frontend Agent Integration             | Implemented |
-| Structured Research Output             | Implemented |
-| Agent 3 — Competitor Analysis          | Planned     |
-| Multi-Agent Orchestrator               | Planned     |
-| Consolidated Startup Validation Report | Planned     |
-| Advanced Opportunity Scoring           | Planned     |
+| Component | Status |
+|---|---|
+| Agent 1 — Startup Idea Research | Implemented |
+| Agent 2 — Market Analysis | Implemented |
+| Agent 3 — Competitor Analysis | Implemented |
+| Sequential Multi-Agent Orchestration | Implemented |
+| Frontend Agent Integration | Implemented |
+| Structured Research Output | Implemented |
+| Consolidated Startup Validation Report | Planned |
+| Advanced Opportunity Scoring | Planned |
 
-### Planned Agent 3 — Competitor Analysis
+### Implemented Agent 3 — Competitor Analysis
 
-The competitor analysis agent is intended to investigate:
+Agent 3 investigates the competitive landscape using retrieved search evidence.
 
-- Direct and indirect competitors.
-- Competitor products and services.
-- Pricing and business models.
-- Competitor positioning.
-- Strengths and weaknesses.
-- Market gaps and differentiation opportunities.
+Capabilities include:
 
-### Planned Multi-Agent Orchestrator
+- Direct and indirect competitor identification.
+- Competitor products and services analysis.
+- Competitor strengths and weaknesses.
+- Supporting evidence source references.
+- Evidence-grounded competitor profiles.
+- Duplicate competitor profile consolidation.
+- Search failure and partial-result handling.
 
-The future orchestrator will coordinate specialized agents, manage their execution, and combine their outputs into a comprehensive startup validation report.
+### Implemented Sequential Multi-Agent Orchestrator
 
----
+The orchestrator coordinates Agent 1, Agent 2, and Agent 3 in a sequential workflow.
+
+Capabilities include:
+
+- Sequential execution of specialized agents.
+- Context passing between agents.
+- Independent agent status tracking.
+- Error handling and partial-result support.
+- Structured research output.
+- DEMO-mode and LIVE-mode provider support.
+
+**Note:** LIVE provider execution remains pending verification.
 
 ## Design Philosophy
 
