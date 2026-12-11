@@ -97,71 +97,69 @@ Features include:
 - Responsive interface.
 
 ---
-
 ## System Architecture
 
-PitchCheck uses a modular multi-agent architecture with shared infrastructure services.
+PitchCheck uses a modular multi-agent architecture with shared infrastructure services. A sequential orchestrator coordinates Agent 1, Agent 2, and Agent 3 to produce consolidated startup research results.
 
 ```text
-                    USER
-                      |
-                      v
-              PITCHCHECK FRONTEND
-                      |
-                      v
-                FASTAPI BACKEND
-                      |
-          +-----------+-----------+
-          |                       |
-          v                       v
-    AGENT 1                    AGENT 2
-  Idea Research              Market Analysis
-          |                       |
-          v                       v
-    Query Planner             Query Planner
-          |                       |
-          v                       v
-    Search Executor           Search Executor
-          |                       |
-          v                       v
-    Evidence Packaging        Evidence Extraction
-          |                       |
-          v                       v
-    Structured Results        Market Sizing
-                                  |
-                                  v
-                           Market Analysis
-                                  |
-                                  v
-                           Structured Results
-          |                       |
-          +-----------+-----------+
-                      |
-                      v
-               FRONTEND RESULTS
-                      |
-                      v
-             VALIDATION WORKSPACE
+                         USER
+                           |
+                           v
+                  PITCHCHECK FRONTEND
+                           |
+                           v
+                     FASTAPI BACKEND
+                           |
+                           v
+                 MULTI-AGENT ORCHESTRATOR
+                           |
+             +-------------+-------------+
+             |             |             |
+             v             v             v
+          AGENT 1       AGENT 2       AGENT 3
+       Idea Research  Market Analysis Competitor Analysis
+             |             |             |
+             v             v             v
+       Query Planner  Query Planner  Competitor Research
+             |             |             |
+             v             v             v
+       Search Executor Search Executor Competitor Analysis
+             |             |             |
+             v             v             v
+       Evidence       Evidence       Evidence
+       Packaging      Extraction     Grounding
+             |             |             |
+             +-------------+-------------+
+                           |
+                           v
+                  CONSOLIDATED RESULTS
+                           |
+                           v
+                    FRONTEND RESULTS
+                           |
+                           v
+                  VALIDATION WORKSPACE
 
-       SHARED INFRASTRUCTURE SERVICES
-       --------------------------------
-       LLM Fallback Service
-       Tavily Search Provider
-       Pydantic Schemas
-       Configuration Management
-       Error Handling
+             SHARED INFRASTRUCTURE SERVICES
+             --------------------------------
+             LLM Fallback Service
+             Tavily Search Provider
+             Pydantic Schemas
+             Configuration Management
+             Error Handling
 ```
 
 ### Research Workflow
 
-1. The user submits a startup idea.
-2. Agent 1 analyzes the idea and gathers supporting research.
-3. Agent 1 returns structured research results.
-4. Agent 2 independently plans and executes market research.
-5. Relevant market evidence is extracted and analyzed.
-6. Deterministic calculations estimate TAM, SAM, and SOM when sufficient evidence exists.
-7. Agent 2 returns structured market analysis.
-8. The frontend presents the results in a unified workspace.
+1. The user submits a startup idea through the frontend.
+2. The FastAPI backend receives the request.
+3. The Multi-Agent Orchestrator coordinates the research workflow.
+4. Agent 1 analyzes the startup idea and gathers supporting research evidence.
+5. Agent 2 investigates the market opportunity and performs market analysis.
+6. Agent 3 identifies direct and indirect competitors and analyzes their strengths and weaknesses.
+7. The orchestrator coordinates the agents and collects their structured outputs.
+8. The research findings and supporting evidence are consolidated.
+9. The frontend presents the available results in the validation workspace.
 
 ---
 
