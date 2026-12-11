@@ -215,4 +215,5 @@ class TestErrorHandling:
         report = await agent.run("test idea")
         assert isinstance(report, CompetitorReport)
         assert report.competitors == []
-        assert "No direct competitors found" in report.summary
+        assert "no usable competitor evidence was found" in report.summary
+        assert "does not establish that competitors are absent" in report.summary
