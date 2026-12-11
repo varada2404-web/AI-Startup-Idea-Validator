@@ -15,11 +15,16 @@ helpers extract a minimal structure (no network calls, no LLM calls).
 
 from __future__ import annotations
 
+import ipaddress
 from datetime import datetime
 from typing import TYPE_CHECKING
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
-from app.agents.competitor_analysis.schemas import CompetitorProfile, CompetitorReport
+from app.agents.competitor_analysis.schemas import (
+    CompetitorProfile,
+    CompetitorReport,
+    CompetitorSearchStatus,
+)
 from app.providers.search.base import SearchProvider
 
 if TYPE_CHECKING:
@@ -93,6 +98,7 @@ class CompetitorDiscoveryAgent:
         queries = _build_queries(idea)
         all_results = []
         errors: list[str] = []
+        search_errors = 0
         queries_used: list[str] = []
 
         for query_str, category in queries:
@@ -104,40 +110,40 @@ class CompetitorDiscoveryAgent:
                 )
                 all_results.extend(results)
                 queries_used.append(query_str)
-            except Exception as exc:  # noqa: BLE001
-                errors.append(f"Query failed '{query_str}': {exc}")
+            except Exception:  # noqa: BLE001
+                search_errors += 1
+                errors.append("A competitor search query failed; available results are retained.")
+
+        search_status = (
+            CompetitorSearchStatus.FAILED
+            if not queries_used
+            else CompetitorSearchStatus.PARTIAL
+            if search_errors
+            else CompetitorSearchStatus.SUCCEEDED
+        )
 
         # In live mode, hand all snippets to Gemini for analysis.
         if self._llm is not None and all_results:
             try:
                 return await self._run_llm_analysis(
-                    idea, all_results, queries_used, errors, context=context
+                    idea,
+                    all_results,
+                    queries_used,
+                    errors,
+                    search_status=search_status,
+                    context=context,
                 )
-            except Exception as exc:  # noqa: BLE001
+            except Exception:  # noqa: BLE001
                 # If the LLM call fails, record the error and fall through to
                 # rule-based extraction so the endpoint still returns something.
-                errors.append(f"LLM analysis failed, falling back to rule-based: {exc}")
+                errors.append(
+                    "Competitor synthesis was unavailable; rule-based extraction was used."
+                )
 
         # Demo mode (or LLM fallback): rule-based extraction.
-        # If every query failed, return a clear search_failed status instead of
-        # a misleading "No direct competitors found" market finding.
-        total_attempted = len(queries)
-        if len(errors) == total_attempted and total_attempted > 0:
-            return CompetitorReport(
-                idea=idea,
-                status="search_failed",
-                competitors=[],
-                gap_analysis=[],
-                summary=(
-                    f"Competitor search failed for '{idea}'. "
-                    "All search queries returned errors. "
-                    "This is a data retrieval failure, not a market finding."
-                ),
-                search_queries_used=queries_used,
-                errors=errors,
-            )
-
-        return self._run_rule_based(idea, all_results, queries_used, errors)
+        return self._run_rule_based(
+            idea, all_results, queries_used, errors, search_status=search_status
+        )
 
     # ------------------------------------------------------------------
     # LLM-based path (live mode)
@@ -150,6 +156,7 @@ class CompetitorDiscoveryAgent:
         queries_used: list[str],
         errors: list[str],
         *,
+        search_status: CompetitorSearchStatus,
         context: Agent3Context | None = None,
     ) -> CompetitorReport:
         """Pass search snippets to Gemini and map its output to CompetitorReport."""
@@ -170,27 +177,55 @@ class CompetitorDiscoveryAgent:
                 idea, snippets, context=context
             )
 
-        competitors = [
-            CompetitorProfile(
-                name=c.name,
-                url=c.url,
-                domain=_extract_domain(c.url),
-                description=c.description,
-                source_urls=[c.url] if c.url else [],
-                offerings=c.offerings,
-                strengths=c.strengths,
-                weaknesses=c.weaknesses,
+        retrieved_urls: dict[str, str] = {}
+        for result in all_results:
+            normalized = _normalize_evidence_url(result.url)
+            if normalized is not None:
+                retrieved_urls.setdefault(normalized, result.url)
+
+        competitors = []
+        for candidate in analysis.competitors:
+            supporting_urls: list[str] = []
+            seen_support: set[str] = set()
+            for generated_url in candidate.source_urls:
+                normalized = _normalize_evidence_url(generated_url)
+                retrieved_url = retrieved_urls.get(normalized) if normalized else None
+                if retrieved_url is not None and retrieved_url not in seen_support:
+                    supporting_urls.append(retrieved_url)
+                    seen_support.add(retrieved_url)
+
+            website = _safe_http_url(candidate.url) or ""
+            competitors.append(
+                CompetitorProfile(
+                    name=candidate.name,
+                    url=website,
+                    domain=_extract_domain(website),
+                    description=candidate.description,
+                    source_urls=supporting_urls,
+                    offerings=candidate.offerings,
+                    strengths=candidate.strengths,
+                    weaknesses=candidate.weaknesses,
+                )
             )
-            for c in analysis.competitors
-        ]
+
+        summary = _build_summary(idea, competitors, analysis.gap_analysis, search_status)
+        if competitors and not any(item.source_urls for item in competitors):
+            summary = (
+                "Candidate competitor profiles were returned, but none had a supporting URL "
+                "that matched retrieved evidence. Treat these profiles as unverified leads, "
+                "not findings."
+            )
+        elif search_status == CompetitorSearchStatus.PARTIAL and competitors:
+            summary = "Search coverage was partial. " + summary
 
         return CompetitorReport(
             idea=idea,
             competitors=competitors,
             gap_analysis=analysis.gap_analysis,
-            summary=analysis.summary,
+            summary=summary,
             search_queries_used=queries_used,
             errors=errors,
+            search_status=search_status,
         )
 
     # ------------------------------------------------------------------
@@ -203,13 +238,15 @@ class CompetitorDiscoveryAgent:
         all_results: list,
         queries_used: list[str],
         errors: list[str],
+        *,
+        search_status: CompetitorSearchStatus,
     ) -> CompetitorReport:
         competitor_results = [r for r in all_results if r.category == "direct_competitors"]
         negative_results = [r for r in all_results if r.category == "negative_evidence"]
 
         competitors = _build_competitor_profiles(competitor_results)
         gap_analysis = _extract_gaps(negative_results)
-        summary = _build_summary(idea, competitors, gap_analysis)
+        summary = _build_summary(idea, competitors, gap_analysis, search_status)
 
         return CompetitorReport(
             idea=idea,
@@ -218,6 +255,7 @@ class CompetitorDiscoveryAgent:
             summary=summary,
             search_queries_used=queries_used,
             errors=errors,
+            search_status=search_status,
         )
 
 
@@ -229,9 +267,57 @@ class CompetitorDiscoveryAgent:
 def _extract_domain(url: str) -> str:
     try:
         hostname = urlsplit(url).hostname or ""
-        return hostname.removeprefix("www.")
+        return hostname.encode("idna").decode("ascii").lower().removeprefix("www.")
     except Exception:  # noqa: BLE001
         return ""
+
+
+def _normalize_evidence_url(raw_url: str) -> str | None:
+    """Normalize URL spelling conservatively for retrieved-source matching.
+
+    Scheme, host casing, IDNA spelling, default ports, and fragments are normalized.
+    Paths (including case/trailing slash) and query strings remain intact so distinct
+    resources are not accidentally collapsed.
+    """
+    safe_url = _safe_http_url(raw_url)
+    if safe_url is None:
+        return None
+    try:
+        parts = urlsplit(safe_url)
+        hostname = parts.hostname or ""
+        try:
+            address = ipaddress.ip_address(hostname)
+        except ValueError:
+            host = hostname.encode("idna").decode("ascii").lower()
+        else:
+            host = address.compressed.lower()
+            if address.version == 6:
+                host = f"[{host}]"
+        port = parts.port
+        if port is not None and not (
+            (parts.scheme == "http" and port == 80)
+            or (parts.scheme == "https" and port == 443)
+        ):
+            host = f"{host}:{port}"
+        return urlunsplit((parts.scheme.lower(), host, parts.path or "/", parts.query, ""))
+    except (UnicodeError, ValueError):
+        return None
+
+
+def _safe_http_url(raw_url: str) -> str | None:
+    """Return a syntactically safe HTTP(S) URL without embedded credentials."""
+    if not isinstance(raw_url, str) or not raw_url.strip():
+        return None
+    try:
+        parts = urlsplit(raw_url.strip())
+        if parts.scheme.lower() not in {"http", "https"} or not parts.hostname:
+            return None
+        if parts.username is not None or parts.password is not None:
+            return None
+        _ = parts.port  # Validate malformed/out-of-range ports.
+        return raw_url.strip()
+    except ValueError:
+        return None
 
 
 def _build_competitor_profiles(results: list) -> list[CompetitorProfile]:
@@ -294,12 +380,27 @@ def _build_summary(
     idea: str,
     competitors: list[CompetitorProfile],
     gap_analysis: list[str],
+    search_status: CompetitorSearchStatus = CompetitorSearchStatus.UNKNOWN,
 ) -> str:
     if not competitors:
-        return (
-            f"No direct competitors found for '{idea}'. "
-            "This may indicate an emerging market or a very niche segment."
-        )
+        del idea
+        if search_status == CompetitorSearchStatus.FAILED:
+            return (
+                "Competitor searches failed before usable results could be collected. "
+                "No conclusion about the competitive landscape can be drawn."
+            )
+        if search_status == CompetitorSearchStatus.PARTIAL:
+            return (
+                "Some competitor searches failed and no usable competitor profiles were "
+                "supported by available results. The competitive landscape remains unassessed."
+            )
+        if search_status == CompetitorSearchStatus.SUCCEEDED:
+            return (
+                "Searches completed, but no usable competitor evidence was found. This does "
+                "not establish that competitors are absent; treat the competitive landscape "
+                "as unassessed."
+            )
+        return "There is not enough search outcome information to assess the competitive landscape."
     names = ", ".join(c.name for c in competitors[:5])
     gap_text = (
         f" Key gaps identified: {gap_analysis[0]}."

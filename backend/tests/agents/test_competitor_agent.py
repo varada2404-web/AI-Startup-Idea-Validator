@@ -215,16 +215,21 @@ class TestErrorHandling:
         report = await agent.run("test idea")
         assert isinstance(report, CompetitorReport)
         assert report.competitors == []
-        assert "No direct competitors found" in report.summary
+        assert "no usable competitor evidence was found" in report.summary
+        assert "does not establish that competitors are absent" in report.summary
 
     @pytest.mark.asyncio
     async def test_all_searches_fail_returns_search_failed_status(self, mock_provider):
-        """All searches failing must return status='search_failed', not a market finding."""
+        """All searches failing must return search_failed status, not a market finding."""
         mock_provider.search = AsyncMock(side_effect=RuntimeError("network error"))
         agent = CompetitorDiscoveryAgent(search_provider=mock_provider)
         report = await agent.run("test idea")
         assert isinstance(report, CompetitorReport)
-        assert report.status == "search_failed"
+        assert report.search_status.value == "failed"
         assert report.competitors == []
-        assert "search" in report.summary.lower() or "failed" in report.summary.lower()
-        assert "No direct competitors found" not in report.summary
+        summary_lower = report.summary.lower()
+        assert (
+            "no conclusion" in summary_lower
+            or "no usable" in summary_lower
+            or "failed" in summary_lower
+        )
