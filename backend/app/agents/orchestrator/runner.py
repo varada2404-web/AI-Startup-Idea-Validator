@@ -1,4 +1,4 @@
-"""Sequential orchestration for the existing Agent 1, 2, and 3 interfaces."""
+"""Sequential orchestration for Agent 1, 2, 3, and 4 (SWOT) interfaces."""
 
 from __future__ import annotations
 
@@ -20,13 +20,15 @@ from app.agents.orchestrator.schemas import (
     evidence_from_agent1,
     evidence_from_agent2,
 )
+from app.agents.swot_risk.agent import SWOTRiskAgent
+from app.agents.swot_risk.schemas import SWOTReport
 from app.agents.web_search.agent1_runner import Agent1Runner
 from app.schemas.agent1 import Agent1OverallStatus, Agent1RunResponse
 from app.schemas.idea import StartupIdeaInput
 
 
 class SequentialAgentOrchestrator:
-    """Run Agent 1 → Agent 2 → Agent 3 while preserving typed results and provenance."""
+    """Run Agent 1 → Agent 2 → Agent 3 → Agent 4 (SWOT) while preserving typed results."""
 
     def __init__(
         self,
@@ -34,10 +36,12 @@ class SequentialAgentOrchestrator:
         agent1_runner: Agent1Runner,
         agent2_agent: MarketAnalysisAgent,
         agent3_agent: CompetitorDiscoveryAgent,
+        agent4_agent: SWOTRiskAgent | None = None,
     ) -> None:
         self._agent1 = agent1_runner
         self._agent2 = agent2_agent
         self._agent3 = agent3_agent
+        self._agent4 = agent4_agent
 
     async def run(
         self, submission: StartupSubmission | dict[str, object]
@@ -64,7 +68,7 @@ class SequentialAgentOrchestrator:
             agent1_result = self._failed_result(AgentName.AGENT1, exc)
             agent2_result = self._skipped_result(AgentName.AGENT2, AgentName.AGENT1)
             agent3_result = self._skipped_result(AgentName.AGENT3, AgentName.AGENT1)
-            return self._response(original, agent1_result, agent2_result, agent3_result)
+            return self._response(original, agent1_result, agent2_result, agent3_result, None)
 
         a1_status = (
             AgentStatus.SUCCEEDED
@@ -100,14 +104,14 @@ class SequentialAgentOrchestrator:
         agent2_result = AgentResult(status=a2_status, output=a2_output)
         if a2_status == AgentStatus.FAILED:
             agent3_result = self._skipped_result(AgentName.AGENT3, AgentName.AGENT2)
-            return self._response(original, agent1_result, agent2_result, agent3_result)
+            return self._response(original, agent1_result, agent2_result, agent3_result, None)
 
         context = self._build_agent3_context(original, a1_output, a2_output, target_customer)
         try:
             a3_output = await self._agent3.run(original.idea, context=context)
         except Exception as exc:
             agent3_result = self._failed_result(AgentName.AGENT3, exc)
-            return self._response(original, agent1_result, agent2_result, agent3_result)
+            return self._response(original, agent1_result, agent2_result, agent3_result, None)
 
         # The existing Agent 3 response stores provider exceptions as strings.
         # Replace those strings at the orchestration boundary before returning it.
@@ -136,7 +140,34 @@ class SequentialAgentOrchestrator:
                 else []
             ),
         )
-        return self._response(original, agent1_result, agent2_result, agent3_result)
+
+        # Agent 4 — SWOT and Risk Analysis (optional, runs after Agent 3)
+        agent4_result: AgentResult[SWOTReport] | None = None
+        if self._agent4 is not None:
+            if a3_status == AgentStatus.FAILED:
+                agent4_result = self._skipped_result(AgentName.AGENT4, AgentName.AGENT3)
+            else:
+                try:
+                    a4_output = await self._agent4.run(
+                        idea=original.idea,
+                        competitor_report=safe_a3_output,
+                        market_report=a2_output,
+                    )
+                    a4_has_errors = bool(a4_output.errors)
+                    a4_status = AgentStatus.SUCCEEDED if not a4_has_errors else AgentStatus.PARTIAL
+                    agent4_result = AgentResult[SWOTReport](
+                        status=a4_status,
+                        output=a4_output,
+                        errors=(
+                            [self._safe_error(AgentName.AGENT4, "partial_execution")]
+                            if a4_status == AgentStatus.PARTIAL
+                            else []
+                        ),
+                    )
+                except Exception as exc:
+                    agent4_result = self._failed_result(AgentName.AGENT4, exc)
+
+        return self._response(original, agent1_result, agent2_result, agent3_result, agent4_result)
 
     @staticmethod
     def _target_customer(
@@ -181,6 +212,7 @@ class SequentialAgentOrchestrator:
             AgentName.AGENT1: "Agent 1 could not complete. Retry using this run ID.",
             AgentName.AGENT2: "Agent 2 could not complete. Retry using this run ID.",
             AgentName.AGENT3: "Agent 3 could not complete. Retry using this run ID.",
+            AgentName.AGENT4: "Agent 4 (SWOT) could not complete. Retry using this run ID.",
         }
         safe_code = "timeout" if code == "timeout" else "agent_execution_failed"
         return AgentError(agent=agent, code=safe_code, message=messages[agent])
@@ -197,8 +229,13 @@ class SequentialAgentOrchestrator:
         dependency_label = {
             AgentName.AGENT1: "Agent 1",
             AgentName.AGENT2: "Agent 2",
+            AgentName.AGENT3: "Agent 3",
         }.get(dependency, "a required upstream agent")
-        agent_label = "Agent 2" if agent == AgentName.AGENT2 else "Agent 3"
+        agent_label = {
+            AgentName.AGENT2: "Agent 2",
+            AgentName.AGENT3: "Agent 3",
+            AgentName.AGENT4: "Agent 4 (SWOT)",
+        }.get(agent, str(agent))
         message = f"{agent_label} was skipped because {dependency_label} did not complete."
         return AgentResult(
             status=AgentStatus.SKIPPED,
@@ -217,11 +254,14 @@ class SequentialAgentOrchestrator:
         agent1: AgentResult[Agent1RunResponse],
         agent2: AgentResult,
         agent3: AgentResult,
+        agent4: AgentResult[SWOTReport] | None = None,
     ) -> OrchestrationResponse:
         if agent1.status == AgentStatus.FAILED:
             overall = OrchestrationStatus.FAILED
         elif all(
-            result.status == AgentStatus.SUCCEEDED for result in (agent1, agent2, agent3)
+            result.status == AgentStatus.SUCCEEDED
+            for result in [agent1, agent2, agent3]
+            + ([agent4] if agent4 is not None else [])
         ):
             overall = OrchestrationStatus.SUCCEEDED
         else:
@@ -232,5 +272,6 @@ class SequentialAgentOrchestrator:
             agent1=agent1,
             agent2=agent2,
             agent3=agent3,
+            agent4=agent4,
             overall_status=overall,
         )
