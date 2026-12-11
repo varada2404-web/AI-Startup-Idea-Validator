@@ -151,14 +151,15 @@ PitchCheck uses a modular multi-agent architecture with shared infrastructure se
 
 ### Research Workflow
 
-1. The user submits a startup idea.
-2. Agent 1 analyzes the idea and gathers supporting research.
-3. Agent 1 returns structured research results.
-4. Agent 2 independently plans and executes market research.
-5. Relevant market evidence is extracted and analyzed.
-6. Deterministic calculations estimate TAM, SAM, and SOM when sufficient evidence exists.
-7. Agent 2 returns structured market analysis.
-8. The frontend presents the results in a unified workspace.
+1. The user submits a startup idea through the frontend.
+2. The FastAPI backend receives the request.
+3. The Multi-Agent Orchestrator coordinates the research workflow.
+4. Agent 1 analyzes the startup idea and gathers supporting research evidence.
+5. Agent 2 investigates the market opportunity and performs market analysis.
+6. Agent 3 identifies direct and indirect competitors and analyzes their strengths and weaknesses.
+7. The orchestrator coordinates the agents and collects their structured outputs.
+8. The research findings and supporting evidence are consolidated.
+9. The frontend presents the available results in the validation workspace.
 
 ---
 
