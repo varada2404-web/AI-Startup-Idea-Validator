@@ -38,5 +38,4 @@ class CompetitorReport(BaseModel):
     summary: str = ""
     search_queries_used: list[str] = Field(default_factory=list)
     errors: list[str] = Field(default_factory=list)
-    # Additive default keeps existing callers and stored response fixtures valid.
     search_status: CompetitorSearchStatus = CompetitorSearchStatus.UNKNOWN
