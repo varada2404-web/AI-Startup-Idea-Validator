@@ -8,6 +8,7 @@
 
 import {
   AGENT2_TIMEOUT_MS,
+  API_CONFIGURATION_ERROR,
   ENDPOINTS,
   ORCHESTRATOR_TIMEOUT_MS,
   REQUEST_TIMEOUT_MS,
@@ -21,6 +22,12 @@ export class ApiError extends Error {
     this.code = code;
     this.details = details;
   }
+}
+
+export function healthModeLabel(health) {
+  if (health?.mode === "DEMO" && health?.live_research === false) return "DEMO MODE";
+  if (health?.mode === "LIVE" && health?.live_research === true) return "LIVE RESEARCH";
+  return "API MODE UNKNOWN";
 }
 
 export class NetworkError extends Error {
@@ -92,6 +99,12 @@ async function fetchJson(
   url,
   { method = "GET", body = null, signal = null, timeoutMs = 15_000, timeoutMessage = null } = {},
 ) {
+  if (!url) {
+    throw new ApiError(
+      API_CONFIGURATION_ERROR || "Backend URL is not configured. Set PITCHCHECK_API_BASE.",
+      { code: "api_configuration_missing" },
+    );
+  }
   const controller = new AbortController();
   let timedOut = false;
 

@@ -39,7 +39,8 @@ async def discover_competitors(
 
     In live mode, Tavily retrieves real web snippets and Gemini reasons over
     them to produce structured competitor profiles, gap analysis, and a summary.
-    In demo mode, mock search results are processed with rule-based helpers.
+    In demo mode or when analysis is unavailable, retrieved snippets are returned
+    without heuristic competitor claims and with a degraded or insufficient evidence status.
     """
     config = request.app.state.config
     search_provider = request.app.state.pipeline_runner.provider

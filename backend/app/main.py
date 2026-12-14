@@ -1,6 +1,7 @@
 """FastAPI application entry point for the AI Startup Idea Validator."""
 
 import os
+from collections.abc import AsyncIterator
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -251,13 +252,14 @@ def get_market_analysis_agent(
     )
 
 
-def get_sequential_agent_orchestrator(
+async def get_sequential_agent_orchestrator(
     request: Request,
     agent1_runner: Agent1Runner = Depends(get_agent1_runner),
     agent2_agent: MarketAnalysisAgent = Depends(get_market_analysis_agent),
-) -> SequentialAgentOrchestrator:
+) -> AsyncIterator[SequentialAgentOrchestrator]:
     """Build the cross-agent runner using the same Agent 1/2 dependencies as standalone routes."""
     config = request.app.state.config
+    # App-scoped search provider is owned and closed by the app lifespan, never here.
     search_provider = request.app.state.pipeline_runner.provider
     llm_provider = None
     if config.mode == "live":
@@ -268,11 +270,17 @@ def get_sequential_agent_orchestrator(
         search_provider=search_provider,
         llm_provider=llm_provider,
     )
-    return SequentialAgentOrchestrator(
+    orchestrator = SequentialAgentOrchestrator(
         agent1_runner=agent1_runner,
         agent2_agent=agent2_agent,
         agent3_agent=agent3_agent,
     )
+    try:
+        yield orchestrator
+    finally:
+        close = getattr(llm_provider, "aclose", None)
+        if callable(close):
+            await close()
 
 
 @app.get("/", response_model=HealthResponse, tags=["Health"])

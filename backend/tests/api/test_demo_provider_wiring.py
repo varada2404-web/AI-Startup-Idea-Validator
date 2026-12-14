@@ -54,6 +54,10 @@ def test_demo_agent1_agent2_and_orchestration_use_local_providers(
         forbidden("pipeline Gemini"),
     )
     monkeypatch.setattr(
+        "app.providers.llm.competitor_analysis.GeminiCompetitorAnalysisProvider",
+        forbidden("competitor Gemini"),
+    )
+    monkeypatch.setattr(
         "app.providers.search.tavily.TavilyProvider",
         forbidden("pipeline Tavily"),
     )
@@ -123,17 +127,28 @@ def test_demo_agent1_agent2_and_orchestration_use_local_providers(
         )
         assert orchestration_response.status_code == 200, orchestration_response.text
         orchestration = orchestration_response.json()
-        assert orchestration["agent1"]["status"] in {"succeeded", "partial"}
+        assert orchestration["agent1"]["status"] == "succeeded"
         assert orchestration["agent1"]["output"] is not None
-        assert orchestration["agent2"]["status"] in {"succeeded", "partial"}
+        assert orchestration["agent2"]["status"] == "succeeded"
         assert orchestration["agent2"]["output"] is not None
-        assert orchestration["agent3"]["status"] in {"succeeded", "partial"}
+        assert orchestration["agent3"]["status"] == "succeeded"
         assert orchestration["agent3"]["output"] is not None
-        assert orchestration["overall_status"] in {"succeeded", "partial"}
-        assert any(
+        assert orchestration["overall_status"] == "succeeded"
+        agent3_output = orchestration["agent3"]["output"]
+        assert agent3_output["competitors"] == []
+        assert agent3_output["evidence_status"] == "degraded"
+        assert agent3_output["unavailable_information"] == [
+            "competitor_profiles",
+            "market_gaps",
+        ]
+        assert agent3_output["search_queries_used"]
+        assert agent3_output["sources"]
+        assert all(
             source["url"].startswith("mock://demo.invalid/")
-            for source in orchestration["agent3"]["output"].get("competitors", [])
-        ) or "SIMULATED" in orchestration["agent3"]["output"]["summary"]
+            and "SIMULATED PLACEHOLDER" in source["title"]
+            and "SIMULATED PLACEHOLDER" in source["text"]
+            for source in agent3_output["sources"]
+        )
 
     assert external_constructors == []
     assert local_search_calls["agent1_agent2"] > 0

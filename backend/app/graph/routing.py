@@ -1,0 +1,31 @@
+"""Conditional routing for the LangGraph shadow orchestrator."""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from app.agents.orchestrator.schemas import AgentStatus
+from app.graph.state import OrchestrationGraphState
+
+NODE_AGENT1 = "agent1"
+NODE_AGENT2 = "agent2"
+NODE_AGENT3 = "agent3"
+NODE_AGGREGATE = "aggregate"
+
+
+def route_after_agent1(
+    state: OrchestrationGraphState,
+) -> Literal["agent2", "aggregate"]:
+    """Advance to Agent 2 only when Agent 1 execution succeeded."""
+    if state.get("agent1_status") == AgentStatus.SUCCEEDED:
+        return NODE_AGENT2
+    return NODE_AGGREGATE
+
+
+def route_after_agent2(
+    state: OrchestrationGraphState,
+) -> Literal["agent3", "aggregate"]:
+    """Advance to Agent 3 when Agent 2 completed (including partial market evidence)."""
+    if state.get("agent2_status") == AgentStatus.SUCCEEDED:
+        return NODE_AGENT3
+    return NODE_AGGREGATE

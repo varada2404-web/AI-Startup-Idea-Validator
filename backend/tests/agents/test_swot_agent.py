@@ -70,22 +70,106 @@ def agent_no_provider():
 
 @pytest.fixture
 def mock_competitor_report():
-    from app.agents.competitor_analysis.schemas import CompetitorProfile, CompetitorReport
+    from app.agents.competitor_analysis.schemas import (
+        CompetitorProfile,
+        CompetitorReport,
+        EvidenceClaim,
+        EvidenceSource,
+        SourceExcerpt,
+    )
+
+    workday_text = "Workday provides enterprise HR and recruiting software."
+    workday_weak_text = "Workday is cited as too expensive for smaller teams."
+    greenhouse_text = "Greenhouse provides applicant tracking software for hiring teams."
+    greenhouse_weak_text = "Greenhouse has limited built-in AI screening features."
+    gap_text = "No affordable AI screening for SMBs and poor integration options."
+
+    sources = [
+        EvidenceSource(
+            source_id="src_workday",
+            url="https://workday.com",
+            title="Workday overview",
+            text=workday_text,
+        ),
+        EvidenceSource(
+            source_id="src_workday_weak",
+            url="https://reviews.example/workday",
+            title="Workday review",
+            text=workday_weak_text,
+        ),
+        EvidenceSource(
+            source_id="src_greenhouse",
+            url="https://greenhouse.io",
+            title="Greenhouse overview",
+            text=greenhouse_text,
+        ),
+        EvidenceSource(
+            source_id="src_greenhouse_weak",
+            url="https://reviews.example/greenhouse",
+            title="Greenhouse review",
+            text=greenhouse_weak_text,
+        ),
+        EvidenceSource(
+            source_id="src_gap",
+            url="https://reviews.example/smb-gap",
+            title="SMB hiring gap",
+            text=gap_text,
+        ),
+    ]
+
+    def _claim(field: str, source: EvidenceSource) -> EvidenceClaim:
+        return EvidenceClaim(
+            field=field,  # type: ignore[arg-type]
+            text=source.text,
+            claim_type="source_attributed",
+            source_ids=[source.source_id],
+            source_excerpts=[
+                SourceExcerpt(
+                    source_id=source.source_id,
+                    excerpt=source.text,
+                    source_url=source.url,
+                    source_title=source.title,
+                )
+            ],
+        )
+
+    gap_claim = _claim("market_gap", sources[4])
     return CompetitorReport(
         idea="AI resume screener",
         competitors=[
             CompetitorProfile(
                 name="Workday",
-                url="https://workday.com",
-                weaknesses=["Too expensive"],
+                url=sources[0].url,
+                domain="workday.com",
+                source_urls=[sources[0].url, sources[1].url],
+                source_ids=[sources[0].source_id, sources[1].source_id],
+                offerings=[f'Source excerpt [{sources[0].source_id}]: "{workday_text}"'],
+                weaknesses=[f'Source excerpt [{sources[1].source_id}]: "{workday_weak_text}"'],
+                claims=[
+                    _claim("competitor_identity", sources[0]),
+                    _claim("offering", sources[0]),
+                    _claim("weakness", sources[1]),
+                ],
             ),
             CompetitorProfile(
                 name="Greenhouse",
-                url="https://greenhouse.io",
-                weaknesses=["No AI features"],
+                url=sources[2].url,
+                domain="greenhouse.io",
+                source_urls=[sources[2].url, sources[3].url],
+                source_ids=[sources[2].source_id, sources[3].source_id],
+                offerings=[f'Source excerpt [{sources[2].source_id}]: "{greenhouse_text}"'],
+                weaknesses=[f'Source excerpt [{sources[3].source_id}]: "{greenhouse_weak_text}"'],
+                claims=[
+                    _claim("competitor_identity", sources[2]),
+                    _claim("offering", sources[2]),
+                    _claim("weakness", sources[3]),
+                ],
             ),
         ],
-        gap_analysis=["No affordable AI screening for SMBs", "Poor integration options"],
+        gap_analysis=[f'Source excerpt [{sources[4].source_id}]: "{gap_text}"'],
+        market_gap_claims=[gap_claim],
+        sources=sources,
+        evidence_status="partial",
     )
 
 

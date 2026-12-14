@@ -21,7 +21,7 @@ from app.agents.orchestrator.schemas import (
     evidence_from_agent2,
 )
 from app.agents.web_search.agent1_runner import Agent1Runner
-from app.schemas.agent1 import Agent1OverallStatus, Agent1RunResponse
+from app.schemas.agent1 import Agent1RunResponse
 from app.schemas.idea import StartupIdeaInput
 
 
@@ -66,44 +66,40 @@ class SequentialAgentOrchestrator:
             agent3_result = self._skipped_result(AgentName.AGENT3, AgentName.AGENT1)
             return self._response(original, agent1_result, agent2_result, agent3_result)
 
-        a1_status = (
-            AgentStatus.SUCCEEDED
-            if a1_output.execution_metadata.overall_status == Agent1OverallStatus.SUCCESS
-            else AgentStatus.PARTIAL
+        # Partial/no-source research is still a completed Agent 1 execution. Keep
+        # content quality in the output metadata, not in a second status vocabulary.
+        agent1_result = AgentResult[Agent1RunResponse](
+            status=AgentStatus.SUCCEEDED, output=a1_output
         )
-        agent1_result = AgentResult[Agent1RunResponse](status=a1_status, output=a1_output)
 
-        target_customer = self._target_customer(original, a1_output)
-        a2_request = MarketAnalysisRequest(
-            idea_id=original.run_id,
-            idea=original.idea,
-            target_geography=original.target_geography,
-            target_customer=target_customer,
-            industry_hint=a1_output.idea_brief.industry,
-            business_model_hint=a1_output.idea_brief.business_model,
-        )
         try:
+            target_customer = self._target_customer(original, a1_output)
+            a2_request = MarketAnalysisRequest(
+                idea_id=original.run_id,
+                idea=original.idea,
+                target_geography=original.target_geography,
+                target_customer=target_customer,
+                industry_hint=self._clamp_hint(a1_output.idea_brief.industry),
+                business_model_hint=self._clamp_hint(a1_output.idea_brief.business_model),
+            )
             a2_output = await asyncio.to_thread(self._agent2.run, a2_request)
         except Exception as exc:
             agent2_result = self._failed_result(AgentName.AGENT2, exc)
             agent3_result = self._skipped_result(AgentName.AGENT3, AgentName.AGENT2)
             return self._response(original, agent1_result, agent2_result, agent3_result)
 
-        if a2_output.status == MarketAnalysisStatus.COMPLETED:
-            a2_status = AgentStatus.SUCCEEDED
-        elif a2_output.status == MarketAnalysisStatus.PARTIAL:
-            a2_status = AgentStatus.PARTIAL
-        else:
+        if a2_output.status == MarketAnalysisStatus.FAILED:
             # Preserve the typed failure output, but do not treat it as a usable
             # dependency for Agent 3.
-            a2_status = AgentStatus.FAILED
-        agent2_result = AgentResult(status=a2_status, output=a2_output)
-        if a2_status == AgentStatus.FAILED:
             agent3_result = self._skipped_result(AgentName.AGENT3, AgentName.AGENT2)
+            agent2_result = AgentResult(status=AgentStatus.FAILED, output=a2_output)
             return self._response(original, agent1_result, agent2_result, agent3_result)
+        # A partial market report is a completed execution and remains usable by
+        # Agent 3; its quality is recorded by Agent 2's own response metadata.
+        agent2_result = AgentResult(status=AgentStatus.SUCCEEDED, output=a2_output)
 
-        context = self._build_agent3_context(original, a1_output, a2_output, target_customer)
         try:
+            context = self._build_agent3_context(original, a1_output, a2_output, target_customer)
             a3_output = await self._agent3.run(original.idea, context=context)
         except Exception as exc:
             agent3_result = self._failed_result(AgentName.AGENT3, exc)
@@ -121,22 +117,32 @@ class SequentialAgentOrchestrator:
                 )
             }
         )
-        if not a3_output.search_queries_used and a3_has_errors:
-            a3_status = AgentStatus.FAILED
-        elif a3_has_errors:
-            a3_status = AgentStatus.PARTIAL
-        else:
-            a3_status = AgentStatus.SUCCEEDED
+        a3_status = (
+            AgentStatus.FAILED
+            if not a3_output.search_queries_used and a3_has_errors
+            else AgentStatus.SUCCEEDED
+        )
         agent3_result = AgentResult[CompetitorReport](
             status=a3_status,
             output=safe_a3_output,
             errors=(
-                [self._safe_error(AgentName.AGENT3, "partial_execution")]
-                if a3_status in {AgentStatus.PARTIAL, AgentStatus.FAILED}
+                [self._safe_error(AgentName.AGENT3, "execution_failed")]
+                if a3_status == AgentStatus.FAILED
                 else []
             ),
         )
         return self._response(original, agent1_result, agent2_result, agent3_result)
+
+    @staticmethod
+    def _clamp_hint(value: str | None, max_length: int = 160) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise TypeError("Agent 1 market hint must be a string or None.")
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        return cleaned[:max_length].strip() or None
 
     @staticmethod
     def _target_customer(

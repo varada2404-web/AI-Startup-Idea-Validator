@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import math
+import re
 from collections import Counter
 from dataclasses import dataclass
 from statistics import median
 
 from app.agents.market_analysis.schemas import (
+    EvidenceReliability,
     ExtractedNumericFact,
     MarketEvidenceItem,
     MarketGrowth,
@@ -54,6 +56,7 @@ def _validate_ratio(value: float, name: str) -> float:
 class _SourcedFact:
     source_id: str
     fact: ExtractedNumericFact
+    title: str = ""
 
 
 def _collect_facts(
@@ -64,8 +67,375 @@ def _collect_facts(
     for item in evidence:
         for fact in item.numeric_facts:
             if fact.metric_type == metric_type:
-                collected.append(_SourcedFact(source_id=item.source_id, fact=fact))
+                collected.append(
+                    _SourcedFact(source_id=item.source_id, fact=fact, title=item.title)
+                )
     return collected
+
+
+def _eligible(sf: _SourcedFact) -> bool:
+    """Require traceable, non-unverified evidence with a locally supported figure."""
+    return (
+        bool(sf.source_id.strip())
+        and sf.source_id.startswith("SRC")
+        and sf.fact.normalized_value is not None
+        and sf.fact.normalized_value > 0
+        and bool(sf.fact.raw_excerpt.strip())
+    )
+
+
+def _period_key(sf: _SourcedFact) -> tuple[int | None, str | None]:
+    return sf.fact.year, sf.fact.forecast_period
+
+
+def _same_period_facts(facts: list[_SourcedFact]) -> list[_SourcedFact]:
+    """Choose one largest same-period cohort; never median across reporting periods."""
+    if not facts:
+        return []
+    cohorts: dict[tuple[int | None, str | None], list[_SourcedFact]] = {}
+    for fact in facts:
+        cohorts.setdefault(_period_key(fact), []).append(fact)
+    # Prefer the best supported cohort, then the most recent explicitly dated one.
+    return max(cohorts.values(), key=lambda group: (len(group), max(
+        (sf.fact.year or 0 for sf in group), default=0
+    )))
+
+
+_SEGMENT_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (
+        re.compile(
+            r"\b(?:smes?|smbs?|msmes?|"
+            r"small\s+and\s+medium\s+(?:enterprises?|businesses?))\b",
+            re.I,
+        ),
+        "sme",
+    ),
+    (re.compile(r"\bsmall\s+business(?:es)?\b", re.I), "small_business"),
+    (re.compile(r"\benterprise\s+(?:customers?|buyers?)\b", re.I), "enterprise_customer"),
+    (re.compile(r"\bretail\s+business(?:es)?\b", re.I), "retail_business"),
+    (re.compile(r"\bretail\s+consumers?\b", re.I), "retail_consumer"),
+    (re.compile(r"\bhealthcare\s+providers?\b", re.I), "healthcare_provider"),
+    (re.compile(r"\bhealthcare\s+patients?\b", re.I), "healthcare_patient"),
+    (re.compile(r"\bdental\s+clinics?\b", re.I), "dental_clinic"),
+    (re.compile(r"\bindependent\s+clinics?\b", re.I), "clinic"),
+    (re.compile(r"\bmedical\s+practices?\b", re.I), "clinic"),
+    (re.compile(r"\bclinics?\b", re.I), "clinic"),
+    (re.compile(r"\bhospitals?\b", re.I), "hospital"),
+)
+
+_MARKET_DEFINITION_STOPWORDS = {
+    "market", "markets", "business", "businesses", "industry", "industries", "sector", "sectors",
+    "company", "companies", "global", "worldwide", "india", "indian", "annual", "revenue",
+    "spending", "size", "report", "research", "reached", "projected", "forecast",
+    "billion", "million", "thousand", "usd", "inr", "eur", "gbp", "software", "saas",
+    "digital", "platform", "platforms", "solution", "solutions", "service", "services",
+    "product", "products", "technology", "technologies",
+    "customer", "customers", "client", "clients", "buyer", "buyers", "user", "users",
+    "have", "has", "pay", "pays", "spend", "spends", "monthly", "annually", "accounts",
+    "serviceable", "addressable", "share", "portion", "tam", "adoption", "penetration", "rate",
+    "percent", "percentage", "percentages", "cagr", "grow", "growth", "expected",
+    "the", "for", "of", "in", "and", "is", "was", "are", "with", "by", "to", "from",
+}
+
+
+def _fact_context(sf: _SourcedFact) -> str:
+    return " ".join((sf.title, sf.fact.raw_excerpt))
+
+
+def _segment_identity(sf: _SourcedFact) -> str | None:
+    context = _fact_context(sf)
+    matches = [
+        (match.start(), match.end(), canonical)
+        for pattern, canonical in _SEGMENT_PATTERNS
+        for match in pattern.finditer(context)
+    ]
+    if not matches:
+        return None
+    non_nested = [
+        (start, end, canonical)
+        for start, end, canonical in matches
+        if not any(
+            other_start <= start and end <= other_end and (other_start, other_end) != (start, end)
+            for other_start, other_end, _ in matches
+        )
+    ]
+    identities = {canonical for _, _, canonical in non_nested}
+    return next(iter(identities)) if len(identities) == 1 else None
+
+
+def _market_category_terms(sf: _SourcedFact) -> frozenset[str]:
+    geography_terms = set(re.findall(r"[a-z]{3,}", (sf.fact.geography or "").casefold()))
+
+    def terms_for(text: str) -> frozenset[str]:
+        context = text.casefold()
+        market_match = re.search(r"\bmarket\b", context)
+        if market_match:
+            context = context[:market_match.start()]
+        for pattern, _ in _SEGMENT_PATTERNS:
+            context = pattern.sub(" ", context)
+        context = re.sub(r"\b(?:global|worldwide|india|indian)\b", " ", context)
+        return frozenset(
+            word for word in re.findall(r"[a-z]{4,}", context)
+            if word not in _MARKET_DEFINITION_STOPWORDS and word not in geography_terms
+        )
+
+    return terms_for(sf.fact.raw_excerpt) or terms_for(sf.title)
+
+
+def _definitions_compatible(left: _SourcedFact, right: _SourcedFact) -> bool:
+    left_segment = _segment_identity(left)
+    right_segment = _segment_identity(right)
+    left_category = _market_category_terms(left)
+    right_category = _market_category_terms(right)
+    return bool(
+        left_segment
+        and right_segment
+        and left_segment == right_segment
+        and left_category
+        and right_category
+        and left_category == right_category
+    )
+
+
+def _definition_key(sf: _SourcedFact) -> tuple[str, frozenset[str]] | None:
+    segment = _segment_identity(sf)
+    category = _market_category_terms(sf)
+    if not segment or not category or not _has_period(sf):
+        return None
+    return segment, category
+
+
+_PERCENTAGE_RE = re.compile(
+    r"(?<![\d.])(?P<number>\d{1,3}(?:\.\d+)?)\s*(?:%|\bpercent(?:age)?\b)",
+    re.I,
+)
+_SERVICEABLE_WORDING_RE = re.compile(
+    r"\b(?:serviceable\s+market|addressable\s+segment|serviceable\s+segment|"
+    r"share\s+of\s+the\s+addressable|share\s+of\s+tam)\b",
+    re.I,
+)
+_CLAUSE_BREAK_RE = re.compile(
+    r";|[!?]|,(?=\s)|:(?=\s)|[\r\n]+|(?<!\d)\.(?!\d)|"
+    r"\b(?:but|while|whereas|however|although|and)\b",
+    re.I,
+)
+
+
+def _share_clause(sf: _SourcedFact) -> tuple[str, re.Match[str]] | None:
+    """Return the sole clause containing this fact's percentage; reject ambiguous mentions."""
+    excerpt = sf.fact.raw_excerpt
+    candidates = [
+        match for match in _PERCENTAGE_RE.finditer(excerpt)
+        if math.isclose(float(match.group("number")), float(sf.fact.value), rel_tol=0, abs_tol=1e-9)
+    ]
+    if len(candidates) != 1:
+        return None
+    number_match = candidates[0]
+    left = 0
+    right = len(excerpt)
+    for boundary in _CLAUSE_BREAK_RE.finditer(excerpt):
+        if boundary.end() <= number_match.start():
+            left = boundary.end()
+        elif boundary.start() >= number_match.end():
+            right = boundary.start()
+            break
+    clause = excerpt[left:right].strip()
+    if len(list(_PERCENTAGE_RE.finditer(clause))) != 1:
+        return None
+    return clause, next(_PERCENTAGE_RE.finditer(clause))
+
+
+def _explicit_serviceable_share(sf: _SourcedFact) -> bool:
+    associated = _share_clause(sf)
+    if associated is None:
+        return False
+    clause, number_match = associated
+    for wording in _SERVICEABLE_WORDING_RE.finditer(clause):
+        # Only accept the percentage as a predicate/share of the serviceable
+        # market. "25% of the serviceable market adopted" describes adoption
+        # within SAM, not SAM's share of a larger market.
+        if wording.end() > number_match.start():
+            continue
+        bridge = clause[wording.end():number_match.start()]
+        association = re.fullmatch(
+            r"\s*(?:(?:market|segment)\s+)?(?:share\s*)?"
+            r"(?:(?:is|was|represents?|accounts\s+for|comprises?|equals?|at|of)\s*)?",
+            bridge,
+            re.I,
+        )
+        if len(bridge) <= 40 and association:
+            return True
+    return False
+
+
+def _explicit_target_share_of_global(sf: _SourcedFact, target_geography: str) -> bool:
+    associated = _share_clause(sf)
+    if associated is None:
+        return False
+    clause, number_match = associated
+    excerpt = clause.casefold()
+    target = re.escape(target_geography.casefold())
+    prefix = excerpt[:number_match.start()]
+    suffix = excerpt[number_match.end():]
+    return bool(
+        re.search(rf"\b{target}\b", prefix)
+        and re.search(r"\b(?:serviceable market|addressable segment|serviceable segment)\b", prefix)
+        and re.match(r"\s*(?:share\s+)?of\s+(?:the\s+)?(?:global|worldwide)\s+market\b", suffix)
+    )
+
+
+def _compatible_share_facts(
+    share_facts: list[_SourcedFact],
+    tam_facts: list[_SourcedFact],
+    *,
+    tam_geography: str,
+    target_geography: str,
+) -> list[_SourcedFact]:
+    if not tam_facts:
+        return []
+    compatible: list[_SourcedFact] = []
+    for share in share_facts:
+        share_geo = (share.fact.geography or "").casefold()
+        geography_matches = share_geo == tam_geography.casefold()
+        explicit_cross_scope = (
+            tam_geography.casefold() == "global"
+            and share_geo == target_geography.casefold()
+            and _explicit_target_share_of_global(share, target_geography)
+        )
+        if not geography_matches and not explicit_cross_scope:
+            continue
+        if (
+            tam_geography.casefold() == "global"
+            and geography_matches
+            and target_geography.casefold() != "global"
+        ):
+            continue
+        if not any(
+            _period_key(share) == _period_key(tam)
+            and _definitions_compatible(tam, share)
+            for tam in tam_facts
+        ):
+            continue
+        compatible.append(share)
+    return compatible
+
+
+def _has_period(sf: _SourcedFact) -> bool:
+    if sf.fact.forecast_period:
+        match = re.fullmatch(r"(\d{4})-(\d{4})", sf.fact.forecast_period.strip())
+        return bool(match and int(match.group(1)) < int(match.group(2)))
+    return sf.fact.year is not None
+
+
+def _compatible_market_cohort(facts: list[_SourcedFact]) -> list[_SourcedFact]:
+    """Select the best-supported cohort sharing an explicit period and market definition."""
+    valid = [
+        sf
+        for sf in facts
+        if _has_period(sf) and _segment_identity(sf) and _market_category_terms(sf)
+    ]
+    candidates: list[list[_SourcedFact]] = []
+    for seed in valid:
+        cohort = [
+            sf for sf in valid
+            if _period_key(sf) == _period_key(seed) and _definitions_compatible(seed, sf)
+        ]
+        if cohort and not any(
+            {id(x) for x in cohort} == {id(x) for x in prior} for prior in candidates
+        ):
+            candidates.append(cohort)
+    if not candidates:
+        return []
+    largest = max(len(group) for group in candidates)
+    best = [group for group in candidates if len(group) == largest]
+    if len(best) == 1:
+        return best[0]
+    reference = best[0][0]
+    if not all(_definitions_compatible(reference, group[0]) for group in best[1:]):
+        return []
+    def recency(group: list[_SourcedFact]) -> tuple[int, int]:
+        year = max((sf.fact.year or 0 for sf in group), default=0)
+        forecast_end = max(
+            (
+                int(sf.fact.forecast_period.rsplit("-", 1)[-1])
+                for sf in group
+                if sf.fact.forecast_period
+            ),
+            default=0,
+        )
+        return year, forecast_end
+
+    latest_rank = max(recency(group) for group in best)
+    latest = [group for group in best if recency(group) == latest_rank]
+    if len(latest) > 1 and len({_period_key(group[0]) for group in latest}) > 1:
+        return []
+    return latest[0]
+
+
+def _compatible_bottom_up_share_facts(
+    shares: list[_SourcedFact],
+    customers: list[_SourcedFact],
+    arpu_facts: list[_SourcedFact],
+    *,
+    target_geography: str,
+) -> list[_SourcedFact]:
+    if not customers or not arpu_facts:
+        return []
+    compatible: list[_SourcedFact] = []
+    for share in shares:
+        if (
+            (share.fact.geography or "").casefold() != target_geography.casefold()
+            or not _has_period(share)
+        ):
+            continue
+        if any(
+            _period_key(share) == _period_key(customer)
+            and _segment_identity(share) is not None
+            and _segment_identity(share) == _segment_identity(customer)
+            and any(
+                _segment_identity(arpu) == _segment_identity(customer)
+                and _market_category_terms(share) == _market_category_terms(arpu)
+                for arpu in arpu_facts
+            )
+            for customer in customers
+        ):
+            compatible.append(share)
+    return compatible
+
+
+def _compatible_bottom_up_inputs(
+    customers: list[_SourcedFact], arpu_facts: list[_SourcedFact], *, allow_pricing_hint: bool
+) -> tuple[list[_SourcedFact], list[_SourcedFact]]:
+    customer_groups: dict[
+        tuple[tuple[int | None, str | None], tuple[str, frozenset[str]]],
+        list[_SourcedFact],
+    ] = {}
+    for customer in customers:
+        definition = _definition_key(customer)
+        if definition is not None:
+            customer_groups.setdefault((_period_key(customer), definition), []).append(customer)
+
+    candidates: list[tuple[list[_SourcedFact], list[_SourcedFact]]] = []
+    for (period, definition), group in customer_groups.items():
+        matching_arpu = [
+            sf for sf in arpu_facts
+            if _period_key(sf) == period and _definition_key(sf) == definition
+        ]
+        if matching_arpu:
+            candidates.append((group, matching_arpu))
+
+    if not candidates and allow_pricing_hint:
+        candidates = [(group, []) for group in customer_groups.values()]
+    if not candidates:
+        return [], []
+    best_size = max(
+        len(customer_group) + len(arpu_group)
+        for customer_group, arpu_group in candidates
+    )
+    best = [pair for pair in candidates if len(pair[0]) + len(pair[1]) == best_size]
+    if len(best) != 1:
+        return [], []
+    return best[0]
 
 
 def _select_currency(
@@ -533,30 +903,58 @@ class MarketSizer:
         pricing_hint_annual: float | None = None,
     ) -> MarketSizeBreakdown:
         """Select bottom-up or top-down deterministic sizing directly from extracted evidence."""
-        currency = _select_currency(evidence, preferred_currency)
+        unverified_evidence = [
+            item for item in evidence if item.reliability == EvidenceReliability.UNVERIFIED
+        ]
+        unverified_share_facts = [
+            sf for sf in _collect_facts(unverified_evidence, NumericMetricType.MARKET_SHARE)
+            if sf.fact.normalized_value is not None
+            and sf.fact.normalized_value > 0
+            and bool(sf.fact.raw_excerpt.strip())
+        ]
+        unverified_share_discrepancy = None
+        if unverified_share_facts:
+            source_ids = _dedupe_ids(
+                [sf.source_id for sf in unverified_share_facts if sf.source_id.strip()]
+            )
+            source_note = (
+                f"sources: {', '.join(source_ids)}."
+                if source_ids
+                else "source IDs were unavailable."
+            )
+            unverified_share_discrepancy = (
+                "Excluded UNVERIFIED market-share evidence from sizing because its reliability "
+                f"is insufficient; {source_note}"
+            )
+        reliable_evidence = [
+            item for item in evidence if item.reliability != EvidenceReliability.UNVERIFIED
+        ]
+        currency = _select_currency(reliable_evidence, preferred_currency)
         size_facts = [
             sf
-            for sf in _collect_facts(evidence, NumericMetricType.MARKET_SIZE)
+            for sf in _collect_facts(reliable_evidence, NumericMetricType.MARKET_SIZE)
+            if _eligible(sf) and _has_period(sf)
             if (sf.fact.currency or "").upper() == currency
-            and sf.fact.normalized_value is not None
-            and sf.fact.normalized_value > 0
         ]
         customer_facts = [
             sf
-            for sf in _collect_facts(evidence, NumericMetricType.CUSTOMER_COUNT)
-            if sf.fact.normalized_value is not None and sf.fact.normalized_value > 0
+            for sf in _collect_facts(reliable_evidence, NumericMetricType.CUSTOMER_COUNT)
+            if _eligible(sf) and _has_period(sf)
         ]
         arpu_facts = [
             sf
-            for sf in _collect_facts(evidence, NumericMetricType.SPENDING_OR_ARPU)
+            for sf in _collect_facts(reliable_evidence, NumericMetricType.SPENDING_OR_ARPU)
+            if _eligible(sf) and _has_period(sf)
             if (sf.fact.currency or "").upper() == currency
-            and sf.fact.normalized_value is not None
-            and sf.fact.normalized_value > 0
         ]
         share_facts = [
             sf
-            for sf in _collect_facts(evidence, NumericMetricType.MARKET_SHARE)
-            if sf.fact.normalized_value is not None and 0 < sf.fact.normalized_value <= 1.0
+            for sf in _collect_facts(reliable_evidence, NumericMetricType.MARKET_SHARE)
+            if _eligible(sf)
+            and _has_period(sf)
+            and sf.fact.normalized_value is not None
+            and 0 < sf.fact.normalized_value <= 1.0
+            and _explicit_serviceable_share(sf)
         ]
 
         # 1. Prefer bottom-up when BOTH sourced customer counts AND ARPU/pricing exist.
@@ -567,69 +965,92 @@ class MarketSizer:
                 for sf in customer_facts
                 if sf.fact.geography and sf.fact.geography.casefold() == target_lower
             ]
-            chosen_customers = geo_customers or customer_facts
-            cust_values = [
-                sf.fact.normalized_value
-                for sf in chosen_customers
-                if sf.fact.normalized_value is not None
+            target_arpu = [
+                sf for sf in arpu_facts
+                if sf.fact.geography and sf.fact.geography.casefold() == target_lower
             ]
-            total_customers = float(median(cust_values))
-            cust_source_ids = _dedupe_ids([sf.source_id for sf in chosen_customers])
-            cust_years = [sf.fact.year for sf in chosen_customers if sf.fact.year is not None]
-            year = max(cust_years) if cust_years else None
-
-            if arpu_facts:
-                arpu_values = [
+            chosen_customers, arpu_facts = _compatible_bottom_up_inputs(
+                geo_customers, target_arpu, allow_pricing_hint=pricing_hint_annual is not None
+            )
+            if not chosen_customers:
+                customer_facts = []
+            if chosen_customers:
+                cust_values = [
                     sf.fact.normalized_value
-                    for sf in arpu_facts
+                    for sf in chosen_customers
                     if sf.fact.normalized_value is not None
                 ]
-                arpu = float(median(arpu_values))
-                arpu_source_ids = _dedupe_ids([sf.source_id for sf in arpu_facts])
-                pricing_note = (
-                    f"Annual spending/ARPU per customer: {currency} {arpu:,.2f} "
-                    f"(median of sourced figures from {', '.join(arpu_source_ids)})."
-                )
-            else:
-                arpu = float(pricing_hint_annual)  # type: ignore[arg-type]
-                arpu_source_ids = []
-                pricing_note = (
-                    f"Annual revenue per customer: {currency} {arpu:,.2f} "
-                    "(user-supplied pricing_hint_annual assumption, not independently sourced)."
-                )
+                total_customers = float(median(cust_values))
+                cust_source_ids = _dedupe_ids([sf.source_id for sf in chosen_customers])
+                cust_years = [sf.fact.year for sf in chosen_customers if sf.fact.year is not None]
+                year = cust_years[0] if cust_years else None
 
-            serviceable_share: float | None = None
-            sam_source_ids: list[str] = []
-            if share_facts:
-                serviceable_share = float(
-                    median(
-                        [
-                            sf.fact.normalized_value
-                            for sf in share_facts
-                            if sf.fact.normalized_value is not None
-                        ]
+                if arpu_facts:
+                    arpu_values = [
+                        sf.fact.normalized_value
+                        for sf in arpu_facts
+                        if sf.fact.normalized_value is not None
+                    ]
+                    arpu = float(median(arpu_values))
+                    arpu_source_ids = _dedupe_ids([sf.source_id for sf in arpu_facts])
+                    pricing_note = (
+                        f"Annual spending/ARPU per customer: {currency} {arpu:,.2f} "
+                        f"(median of sourced figures from {', '.join(arpu_source_ids)})."
                     )
-                )
-                sam_source_ids = _dedupe_ids(
-                    cust_source_ids + arpu_source_ids + [sf.source_id for sf in share_facts]
-                )
+                else:
+                    arpu = float(pricing_hint_annual)  # type: ignore[arg-type]
+                    arpu_source_ids = []
+                    pricing_note = (
+                        f"Annual revenue per customer: {currency} {arpu:,.2f} "
+                        "(user-supplied pricing_hint_annual assumption, "
+                        "not independently sourced)."
+                    )
 
-            return self.calculate_bottom_up(
-                total_customers=total_customers,
-                annual_revenue_per_customer=arpu,
-                currency=currency,
-                geography=target_geography,
-                source_ids=_dedupe_ids(cust_source_ids + arpu_source_ids),
-                year=year,
-                serviceable_share=serviceable_share,
-                customer_assumption_note=(
-                    f"Target customer count in {target_geography}: {total_customers:,.0f} "
-                    f"(from {', '.join(cust_source_ids)})."
-                ),
-                pricing_assumption_note=pricing_note,
-                sam_source_ids=sam_source_ids,
-            )
+                serviceable_share: float | None = None
+                sam_source_ids: list[str] = []
+                compatible_shares = _compatible_bottom_up_share_facts(
+                    share_facts, chosen_customers, arpu_facts, target_geography=target_geography
+                )
+                if compatible_shares:
+                    serviceable_share = float(
+                        median(
+                            [
+                                sf.fact.normalized_value
+                                for sf in compatible_shares
+                                if sf.fact.normalized_value is not None
+                            ]
+                        )
+                    )
+                    sam_source_ids = _dedupe_ids(
+                        cust_source_ids
+                        + arpu_source_ids
+                        + [sf.source_id for sf in compatible_shares]
+                    )
 
+                breakdown = self.calculate_bottom_up(
+                    total_customers=total_customers,
+                    annual_revenue_per_customer=arpu,
+                    currency=currency,
+                    geography=target_geography,
+                    source_ids=_dedupe_ids(cust_source_ids + arpu_source_ids),
+                    year=year,
+                    serviceable_share=serviceable_share,
+                    customer_assumption_note=(
+                        f"Target customer count in {target_geography}: {total_customers:,.0f} "
+                        f"(from {', '.join(cust_source_ids)})."
+                    ),
+                    pricing_assumption_note=pricing_note,
+                    sam_source_ids=sam_source_ids,
+                )
+                if share_facts and not compatible_shares:
+                    breakdown.discrepancies.append(
+                        "Excluded serviceable-share evidence because geography, period, or "
+                        "customer segment did not match the bottom-up inputs; excluded sources: "
+                        f"{', '.join(_dedupe_ids([sf.source_id for sf in share_facts]))}."
+                    )
+                if unverified_share_discrepancy:
+                    breakdown.discrepancies.append(unverified_share_discrepancy)
+                return breakdown
         # 2. Otherwise use top-down when published market size baselines exist.
         if size_facts:
             target_lower = target_geography.casefold()
@@ -643,33 +1064,104 @@ class MarketSizer:
                 for sf in size_facts
                 if (sf.fact.geography or "").casefold() == target_lower
             ]
-            unscoped_facts = [sf for sf in size_facts if not sf.fact.geography]
+            # Unscoped figures remain context; they cannot be promoted to a geographic estimate.
 
             discrepancies: list[str] = []
+            if unverified_share_discrepancy:
+                discrepancies.append(unverified_share_discrepancy)
+            unscoped_count = sum(1 for sf in size_facts if not sf.fact.geography)
+            if unscoped_count:
+                discrepancies.append(
+                    f"Excluded {unscoped_count} unscoped market-size fact(s) from geographic "
+                    "TAM/SAM calculations; retained as evidence only. Sources: "
+                    + ", ".join(
+                        _dedupe_ids(
+                            [sf.source_id for sf in size_facts if not sf.fact.geography]
+                        )
+                    )
+                    + "."
+                )
+            unverified_count = sum(
+                1 for item in evidence if item.reliability == EvidenceReliability.UNVERIFIED
+                for fact in item.numeric_facts if fact.metric_type == NumericMetricType.MARKET_SIZE
+            )
+            if unverified_count:
+                discrepancies.append(
+                    f"Excluded {unverified_count} UNVERIFIED market-size fact(s) from "
+                    "calculated estimates; retained as evidence only."
+                )
             discrepancies.extend(
                 _detect_value_discrepancies(global_facts, scope_label="global", currency=currency)
             )
-            discrepancies.extend(
-                _detect_value_discrepancies(
-                    target_facts, scope_label=target_geography, currency=currency
-                )
-            )
-            if not global_facts and not target_facts:
-                discrepancies.extend(
-                    _detect_value_discrepancies(
-                        unscoped_facts, scope_label="retrieved", currency=currency
-                    )
+            raw_global_facts = global_facts
+            raw_target_facts = target_facts
+            global_facts = _compatible_market_cohort(global_facts)
+            if raw_global_facts and not global_facts:
+                discrepancies.append(
+                    "Excluded global market-size facts because no single explicit period and "
+                    "compatible market definition could be established; sources: "
+                    f"{', '.join(_dedupe_ids([sf.source_id for sf in raw_global_facts]))}."
                 )
 
             if global_facts:
                 tam_pool = global_facts
                 tam_geo = "Global"
+                compatible_targets = [
+                    sf for sf in target_facts
+                    if _period_key(sf) in {_period_key(tam) for tam in tam_pool}
+                    and any(_definitions_compatible(tam, sf) for tam in tam_pool)
+                ]
+                if raw_target_facts and not compatible_targets:
+                    discrepancies.append(
+                        "Excluded target-geography market-size facts because their period or "
+                        "market definition did not match the global TAM baseline; sources: "
+                        f"{', '.join(_dedupe_ids([sf.source_id for sf in raw_target_facts]))}."
+                    )
+                target_facts = _compatible_market_cohort(compatible_targets)
+                discrepancies.extend(
+                    _detect_value_discrepancies(
+                        target_facts, scope_label=target_geography, currency=currency
+                    )
+                )
             elif target_facts:
-                tam_pool = target_facts
+                discrepancies.extend(
+                    _detect_value_discrepancies(
+                        target_facts, scope_label=target_geography, currency=currency
+                    )
+                )
+                tam_pool = _compatible_market_cohort(target_facts)
+                if raw_target_facts and not tam_pool:
+                    discrepancies.append(
+                        "Excluded target-geography market-size facts because no single explicit "
+                        "period and compatible market definition could be established; sources: "
+                        f"{', '.join(_dedupe_ids([sf.source_id for sf in raw_target_facts]))}."
+                    )
                 tam_geo = target_geography
+                target_facts = []
             else:
-                tam_pool = unscoped_facts
+                tam_pool = []
                 tam_geo = target_geography
+
+            if not tam_pool:
+                return MarketSizeBreakdown(
+                    currency=currency,
+                    tam=_unavailable_estimate(
+                        geography=target_geography,
+                        currency=currency,
+                        reason=(
+                            "No eligible global or target-geography "
+                            "market-size evidence was found."
+                        ),
+                    ),
+                    sam=_unavailable_estimate(geography=target_geography, currency=currency,
+                        reason="SAM cannot be computed without an eligible TAM baseline."),
+                    som=_unavailable_estimate(geography=target_geography, currency=currency,
+                        reason="SOM cannot be computed without an eligible SAM baseline."),
+                    discrepancies=discrepancies or [
+                        "No geographically scoped market-size fact had a usable period "
+                        "and explicit market definition."
+                    ],
+                )
 
             tam_values = [
                 sf.fact.normalized_value
@@ -679,13 +1171,14 @@ class MarketSizer:
             tam_base = float(median(tam_values))
             tam_source_ids = _dedupe_ids([sf.source_id for sf in tam_pool])
             tam_years = [sf.fact.year for sf in tam_pool if sf.fact.year is not None]
-            tam_year = max(tam_years) if tam_years else None
+            tam_year = tam_years[0] if tam_years else None
 
             sam_base: float | None = None
             sam_share: float | None = None
             sam_source_ids: list[str] = []
             sam_year: int | None = None
             sam_assumptions: list[str] | None = None
+            compatible_shares: list[_SourcedFact] = []
 
             if tam_geo == "Global" and target_facts:
                 target_values = [
@@ -696,29 +1189,39 @@ class MarketSizer:
                 sam_base = float(median(target_values))
                 sam_source_ids = _dedupe_ids([sf.source_id for sf in target_facts])
                 target_years = [sf.fact.year for sf in target_facts if sf.fact.year is not None]
-                sam_year = max(target_years) if target_years else tam_year
+                sam_year = target_years[0] if target_years else None
                 sam_assumptions = [
                     f"Target-geography ({target_geography}) market baseline from "
                     f"{', '.join(sam_source_ids)}."
                 ]
-            elif share_facts:
+            else:
+                compatible_shares = _compatible_share_facts(
+                    share_facts, tam_pool, tam_geography=tam_geo, target_geography=target_geography
+                )
+            if sam_base is None and compatible_shares:
                 sam_share = float(
                     median(
                         [
                             sf.fact.normalized_value
-                            for sf in share_facts
+                            for sf in compatible_shares
                             if sf.fact.normalized_value is not None
                         ]
                     )
                 )
                 sam_source_ids = _dedupe_ids(
-                    tam_source_ids + [sf.source_id for sf in share_facts]
+                    tam_source_ids + [sf.source_id for sf in compatible_shares]
                 )
                 sam_assumptions = [
-                    f"Sourced segment/adoption share ({sam_share * 100:.2f}%) from "
-                    f"{', '.join(_dedupe_ids([sf.source_id for sf in share_facts]))} "
+                    f"Sourced serviceable-market share ({sam_share * 100:.2f}%) from "
+                    f"{', '.join(_dedupe_ids([sf.source_id for sf in compatible_shares]))} "
                     "applied deterministically to TAM."
                 ]
+            elif sam_base is None and share_facts and not compatible_shares:
+                discrepancies.append(
+                    "Excluded serviceable-share evidence because geography, period, or "
+                    "market definition did not match the TAM baseline; sources: "
+                    f"{', '.join(_dedupe_ids([sf.source_id for sf in share_facts]))}."
+                )
 
             return self.calculate_top_down(
                 tam_baseline_base_units=tam_base,
@@ -748,6 +1251,9 @@ class MarketSizer:
         if not arpu_facts and pricing_hint_annual is None:
             missing_parts.append("sourced annual customer spending/ARPU or pricing hint")
         missing_summary = ", ".join(missing_parts)
+        missing_discrepancies = (
+            [unverified_share_discrepancy] if unverified_share_discrepancy else []
+        )
 
         return MarketSizeBreakdown(
             currency=currency,
@@ -769,7 +1275,7 @@ class MarketSizer:
                 currency=currency,
                 reason="SOM cannot be computed because SAM baseline inputs are missing.",
             ),
-            discrepancies=[],
+            discrepancies=missing_discrepancies,
         )
 
     def extract_growth_metrics(

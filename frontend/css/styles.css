@@ -105,6 +105,7 @@ h1, h2, h3 { font-weight: 500; }
 .field-single { margin-bottom: 14px; }
 .field-row-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
 .label-optional { color: #b7aec2; font-weight: 400; }
+.field-validation-error { display: block; margin-top: 5px; color: #ffd9dd; font-size: 11px; line-height: 1.4; }
 .form-error { margin: 0 0 12px; padding: 9px 12px; border: 1px solid rgba(235,123,132,.5); border-radius: 8px; background: rgba(168,51,64,.25); color: #ffe4e6; font-size: 12px; }
 .primary-button { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 48px; padding: 0 16px; border: 1px solid rgba(255,255,255,.25); border-radius: 10px; background: linear-gradient(110deg,#a882df,#795fc1); box-shadow: 0 10px 30px rgba(91,61,145,.3); color: #fff; cursor: pointer; font-size: 13px; font-weight: 700; transition: transform .2s ease, box-shadow .2s ease, filter .2s ease; }
 .primary-button:hover { transform: translateY(-2px); box-shadow: 0 14px 32px rgba(91,61,145,.4); filter: brightness(1.08); }
@@ -596,6 +597,71 @@ details[open] > summary .details-icon { transform: rotate(45deg); }
 .orchestration-source-head > a, .orchestration-detail-card h4 a { color: var(--violet-deep); font-weight: 700; overflow-wrap: anywhere; }
 .orchestration-source-details { margin-top: 8px; color: #5f5669; font-size: 12px; }
 .orchestration-source-details summary { cursor: pointer; font-weight: 700; }
+.agent3-evidence-heading, .agent3-profile-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 9px; }
+.agent3-evidence-heading .orchestration-subtitle { margin-top: 12px; }
+.agent3-report-summary { margin: 8px 0 14px; color: #5f5669; font-size: 13px; line-height: 1.55; }
+.agent3-insufficient-note { margin: 10px 0; padding: 14px 16px; border: 1px solid #e4cca2; border-radius: 12px; background: #fbf4e8; color: #70501f; font-size: 13px; line-height: 1.5; }
+.agent3-competitor-card { padding: 16px; }
+.agent3-competitor-name { margin: 0; color: #2e2736; font: 500 21px/1.25 var(--serif); overflow-wrap: anywhere; }
+.agent3-official-url, .agent3-representative-source { display: grid; justify-items: start; gap: 5px; margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: #f7f4fa; }
+.agent3-official-url { border: 1px solid #d9c9ed; background: #f3edfa; }
+.agent3-official-url .source-url, .agent3-representative-source .source-url { overflow-wrap: anywhere; }
+.agent3-evidence-disclaimer { margin: 3px 0 0; color: #746a7e; font-size: 11px; line-height: 1.45; }
+.agent3-source-domain { color: #746a7e; font-size: 11px; }
+.agent3-inference-label { margin: 10px 0 3px; color: #62449a; font-size: 10px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.agent3-inference-basis { margin: 0 0 8px; padding: 8px 10px; border-left: 3px solid #a88ad1; background: #f5f0fa; color: #4d4359; font-size: 12px; line-height: 1.5; }
+.agent3-claims-section { display: grid; gap: 8px; margin-top: 14px; }
+.agent3-claims-heading { margin: 0; color: #3a3144; font: 500 16px var(--serif); }
+.agent3-claim-card { min-width: 0; padding: 11px 12px; border: 1px solid #ece6f0; border-radius: 10px; background: #fffefa; }
+.agent3-claim-inference { border-color: #d9caec; background: #faf7fd; }
+.agent3-claim-label { margin-bottom: 6px; color: #5d526b; font-size: 10px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.agent3-claim-text, .agent3-claim-excerpt-text { margin: 0 0 8px; color: #302a38; font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
+.agent3-claim-excerpt-text { color: #6b6273; }
+.agent3-source-refs { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.agent3-exact-excerpt { margin-top: 8px; color: #51485d; font-size: 11px; }
+.agent3-exact-excerpt summary, .agent3-collapsible summary { cursor: pointer; font-weight: 700; }
+.agent3-exact-excerpt blockquote { margin: 8px 0 0; padding: 9px 12px; border-left: 3px solid #8a67d7; background: #f6f2fa; color: #3d3547; font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
+.agent3-unresolved-note { margin: 6px 0 0; color: #8c343d; }
+.agent3-evidence-panel { margin-top: 18px; padding-top: 12px; border-top: 1px solid #e9e2ed; }
+.agent3-source-card { scroll-margin-top: 95px; }
+.agent3-source-card:target { outline: 2px solid #b99ade; outline-offset: 2px; }
+.agent3-source-text p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.agent3-collapsible { margin-top: 12px; padding: 10px 12px; border: 1px solid #e9e2ed; border-radius: 10px; background: #fffefa; color: #51485d; font-size: 12px; }
+.agent2-market-panel { min-width: 0; margin-top: 16px; padding: 14px; border: 1px solid #eee8f2; border-radius: 13px; background: #fffefa; }
+.agent2-orchestration-report-head, .agent2-market-section-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 9px; }
+.agent2-orchestration-report-head { margin: 8px 0; }
+.agent2-market-panel > .orchestration-subtitle, .agent2-market-section-head .orchestration-subtitle { margin: 0 0 10px; }
+.agent2-market-caveat { margin: 0; color: #746a7e; font-size: 11px; line-height: 1.5; }
+.agent2-orchestration-size-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.agent2-size-card { min-width: 0; margin: 0; padding: 12px; }
+.agent2-size-card .market-size-submeta { display: grid; gap: 4px; }
+.agent2-estimate-details, .agent2-evidence-details { margin-top: 9px; color: #5f5669; font-size: 11px; }
+.agent2-estimate-details summary, .agent2-evidence-details summary { cursor: pointer; font-weight: 700; }
+.agent2-estimate-details .market-size-assumptions, .agent2-estimate-details .editorial-list { margin: 7px 0 0; padding-left: 18px; }
+.agent2-growth-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.agent2-intelligence-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.agent2-market-subheading { margin: 16px 0 8px; color: #3a3144; font: 500 16px var(--serif); }
+.agent2-customer-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.agent2-customer-column { min-width: 0; }
+.agent2-customer-column .agent2-market-subheading { margin-top: 4px; }
+.agent2-customer-column .customer-item-card { height: calc(100% - 34px); }
+.agent2-source-refs { margin-top: 8px; }
+.agent2-evidence-list { margin-top: 10px; }
+.agent2-market-evidence-card { scroll-margin-top: 96px; }
+.agent2-market-evidence-card:target { outline: 2px solid #b99ade; outline-offset: 2px; }
+.agent2-evidence-claim { margin: 8px 0; color: #302a38; font-size: 12px; line-height: 1.5; }
+.agent2-numeric-fact { padding: 7px 0; border-top: 1px solid #f0ebf4; }
+.agent2-numeric-fact p { margin: 3px 0; font-size: 11px; }
+.agent2-numeric-fact blockquote { margin: 6px 0; padding-left: 9px; border-left: 2px solid #c5a3ef; color: #5f5669; }
+.agent2-labeled-list { margin: 10px 0; }
+@media (max-width: 860px) {
+  .agent2-orchestration-size-grid, .agent2-customer-grid { grid-template-columns: 1fr; }
+  .agent2-growth-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .agent2-growth-grid, .agent2-intelligence-grid { grid-template-columns: 1fr; }
+  .agent2-market-panel { padding: 11px; }
+}
 .orchestration-error-list { margin-top: 12px; padding: 10px 12px; border: 1px solid #e6c6c8; border-radius: 10px; background: #fdf3f4; color: #7e2b34; font-size: 12px; overflow-wrap: anywhere; }
 .orchestration-error-list p { margin: 4px 0; }
 

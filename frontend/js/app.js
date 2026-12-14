@@ -9,15 +9,13 @@ import {
   NetworkError,
   RequestTimeoutError,
   checkHealth,
+  healthModeLabel,
   runAgent1,
   runAgent2,
   runOrchestrator,
 } from "./api.js";
 import {
   AGENT_STATUS_LABELS,
-  MAX_TARGET_CUSTOMER_LENGTH,
-  MIN_GEOGRAPHY_LENGTH,
-  MIN_IDEA_LENGTH,
 } from "./config.js";
 import { clearChildren, createBadge, el, formatLabel } from "./dom.js";
 import { renderAgent1Results, renderPipelineSteps } from "./render.js";
@@ -36,6 +34,7 @@ import {
   hasCompletedAgent1,
   startNewSubmission,
   storeOrchestrationResponse,
+  validateSubmissionFields,
 } from "./state.js";
 
 // Form elements
@@ -45,6 +44,11 @@ const geographyInput = document.querySelector("#target-geography");
 const customerInput = document.querySelector("#target-customer");
 const charCount = document.querySelector("#char-count");
 const formValidationError = document.querySelector("#form-validation-error");
+const fieldErrors = {
+  idea: document.querySelector("#idea-error"),
+  target_geography: document.querySelector("#geography-error"),
+  target_customer: document.querySelector("#customer-error"),
+};
 const submitButton = document.querySelector("#submit-button");
 const runOrchestratorButton = document.querySelector("#run-orchestrator-button");
 
@@ -121,7 +125,7 @@ function scrollBehavior() {
 }
 
 function updateCharCount() {
-  const len = ideaInput.value.length;
+  const len = Array.from(ideaInput.value).length;
   charCount.textContent = `${len.toLocaleString()} characters`;
 }
 
@@ -459,36 +463,29 @@ function syncUnifiedDossier() {
 }
 
 function validateSubmission() {
-  const idea = ideaInput.value.trim();
-  const target_geography = geographyInput.value.trim();
-  const target_customer = customerInput ? customerInput.value.trim() : "";
-
-  if (idea.length < MIN_IDEA_LENGTH) {
-    setFormError(
-      `Please describe your startup idea in at least ${MIN_IDEA_LENGTH} characters (currently ${idea.length}).`,
-    );
-    ideaInput.focus();
+  const result = validateSubmissionFields({
+    idea: ideaInput.value,
+    target_geography: geographyInput.value,
+    target_customer: customerInput?.value || "",
+  });
+  for (const [name, message] of Object.entries(result.errors)) {
+    const input = name === "idea" ? ideaInput : name === "target_geography" ? geographyInput : customerInput;
+    const errorNode = fieldErrors[name];
+    if (errorNode) {
+      errorNode.textContent = message;
+      errorNode.hidden = !message;
+    }
+    input?.setAttribute("aria-invalid", message ? "true" : "false");
+  }
+  if (!result.valid) {
+    const firstInvalid = Object.keys(result.errors).find((name) => result.errors[name]);
+    const input = firstInvalid === "idea" ? ideaInput : firstInvalid === "target_geography" ? geographyInput : customerInput;
+    input?.focus();
+    setFormError("Please correct the highlighted fields before continuing.");
     return null;
   }
-
-  if (target_geography.length < MIN_GEOGRAPHY_LENGTH) {
-    setFormError(
-      `Please enter a target geography of at least ${MIN_GEOGRAPHY_LENGTH} characters (e.g., India, United States, Germany).`,
-    );
-    geographyInput.focus();
-    return null;
-  }
-
-  if (target_customer.length > MAX_TARGET_CUSTOMER_LENGTH) {
-    setFormError(
-      `Target customer segment must be at most ${MAX_TARGET_CUSTOMER_LENGTH} characters.`,
-    );
-    customerInput?.focus();
-    return null;
-  }
-
   setFormError("");
-  return { idea, target_geography, target_customer };
+  return result.fields;
 }
 
 async function executeAgent1() {
@@ -677,8 +674,8 @@ async function executeOrchestrator(validated) {
   state.orchestration.controller = new AbortController();
   state.orchestration.error = null;
   state.orchestration.agent1 = { status: "running", output: null, errors: [] };
-  state.orchestration.agent2 = { status: "not_started", output: null, errors: [] };
-  state.orchestration.agent3 = { status: "not_started", output: null, errors: [] };
+  state.orchestration.agent2 = { status: "waiting", output: null, errors: [] };
+  state.orchestration.agent3 = { status: "waiting", output: null, errors: [] };
   updateHeroCardStatus();
   updateAgent2ActionControls();
   syncUnifiedDossier();
@@ -693,9 +690,9 @@ async function executeOrchestrator(validated) {
     state.orchestration.status = "failed";
     state.orchestration.error = formatErrorMessage(error, "the complete workflow");
     // A request-level failure provides no trustworthy per-agent outcome.
-    state.orchestration.agent1 = { status: "not_started", output: null, errors: [] };
-    state.orchestration.agent2 = { status: "not_started", output: null, errors: [] };
-    state.orchestration.agent3 = { status: "not_started", output: null, errors: [] };
+    state.orchestration.agent1 = { status: "failed", output: null, errors: [] };
+    state.orchestration.agent2 = { status: "waiting", output: null, errors: [] };
+    state.orchestration.agent3 = { status: "waiting", output: null, errors: [] };
   } finally {
     state.orchestration.isRunning = false;
     state.orchestration.controller = null;
@@ -710,19 +707,27 @@ async function initHealthBadge() {
   if (!modeBadge) return;
   const dot = modeBadge.querySelector(".pulse-dot");
   try {
-    await checkHealth();
+    const health = await checkHealth();
+    const mode = healthModeLabel(health);
     modeBadge.replaceChildren(
       ...(dot
-        ? [dot, document.createTextNode(" LIVE API")]
-        : [document.createTextNode("LIVE API")]),
+        ? [dot, document.createTextNode(` ${mode}`)]
+        : [document.createTextNode(mode)]),
     );
-    modeBadge.classList.add("badge-online");
-  } catch {
+    modeBadge.title = healthModeLabel(health) === "API MODE UNKNOWN"
+      ? "Health endpoint returned an unrecognized mode or inconsistent live_research value."
+      : `Backend health: ${mode}`;
+    modeBadge.classList.toggle("badge-online", mode !== "API MODE UNKNOWN");
+    modeBadge.classList.toggle("badge-offline", mode === "API MODE UNKNOWN");
+  } catch (error) {
+    const configurationMissing = error?.code === "api_configuration_missing";
+    const label = configurationMissing ? "API CONFIGURATION REQUIRED" : "API UNREACHABLE";
     modeBadge.replaceChildren(
       ...(dot
-        ? [dot, document.createTextNode(" API UNREACHABLE")]
-        : [document.createTextNode("API UNREACHABLE")]),
+        ? [dot, document.createTextNode(` ${label}`)]
+        : [document.createTextNode(label)]),
     );
+    modeBadge.title = error?.message || label;
     modeBadge.classList.add("badge-offline");
   }
 }
@@ -730,14 +735,17 @@ async function initHealthBadge() {
 // Form & Agent 1 event wiring
 ideaInput.addEventListener("input", () => {
   updateCharCount();
+  if (fieldErrors.idea) { fieldErrors.idea.hidden = true; ideaInput.setAttribute("aria-invalid", "false"); }
   if (!formValidationError.hidden) setFormError("");
 });
 
 geographyInput.addEventListener("input", () => {
+  if (fieldErrors.target_geography) { fieldErrors.target_geography.hidden = true; geographyInput.setAttribute("aria-invalid", "false"); }
   if (!formValidationError.hidden) setFormError("");
 });
 
 customerInput?.addEventListener("input", () => {
+  if (fieldErrors.target_customer) { fieldErrors.target_customer.hidden = true; customerInput.setAttribute("aria-invalid", "false"); }
   if (!formValidationError.hidden) setFormError("");
 });
 

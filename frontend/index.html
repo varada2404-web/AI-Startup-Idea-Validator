@@ -7,7 +7,7 @@
     <meta name="description" content="PitchCheck — AI-powered startup validation platform evaluating business ideas through specialized research agents.">
     <title>PitchCheck — AI Startup Idea Validation Platform</title>
     <link rel="stylesheet" href="/css/styles.css">
-    <script type="module" src="/js/app.js"></script>
+    <script type="module" src="/js/bootstrap.js"></script>
   </head>
   <body>
     <a class="skip-link" href="#main-content">Skip to content</a>
@@ -25,7 +25,7 @@
         <a id="nav-report-link" href="#combined-summary" hidden>Validation Report</a>
       </nav>
       <div class="topbar-meta">
-        <span class="edition-tag">2 ACTIVE AGENTS</span>
+        <span class="edition-tag">3-AGENT WORKFLOW</span>
         <span class="demo-badge" id="mode-badge"><span class="pulse-dot" aria-hidden="true"></span> CONNECTING</span>
       </div>
     </header>
@@ -69,7 +69,7 @@
           <article class="float-card float-card-source" aria-hidden="true">
             <span class="source-mark">↗</span>
             <span class="float-kicker">03 · COMPETITOR ANALYSIS</span>
-            <span class="float-caption">Coming soon · Positioning &amp; landscape</span>
+            <span class="float-caption">Sequential workflow · Competitor landscape</span>
           </article>
 
           <div class="idea-card glass-card" id="idea-card">
@@ -95,11 +95,14 @@
                 id="idea"
                 name="idea"
                 minlength="20"
+                maxlength="4000"
+                aria-describedby="idea-error"
                 required
                 placeholder="AI-powered inventory management and demand forecasting platform for small and medium-sized retailers."
               ></textarea>
+              <span class="field-validation-error" id="idea-error" role="status" hidden></span>
               <div class="field-foot">
-                <span>Minimum 20 characters</span>
+                <span>20–4,000 characters</span>
                 <span id="char-count">0 characters</span>
               </div>
 
@@ -110,9 +113,12 @@
                     id="target-geography"
                     name="target_geography"
                     minlength="2"
+                    maxlength="120"
+                    aria-describedby="geography-error"
                     required
                     placeholder="India"
                   >
+                  <span class="field-validation-error" id="geography-error" role="status" hidden></span>
                 </div>
                 <div class="field-group">
                   <label for="target-customer">Target Customer <span class="label-optional">(Optional)</span></label>
@@ -120,8 +126,10 @@
                     id="target-customer"
                     name="target_customer"
                     maxlength="300"
+                    aria-describedby="customer-error"
                     placeholder="Small and medium-sized retailers"
                   >
+                  <span class="field-validation-error" id="customer-error" role="status" hidden></span>
                 </div>
               </div>
 
@@ -291,12 +299,12 @@
 
               <ul class="upcoming-scope-list">
                 <li><strong>Competitor Discovery</strong> — Identify direct and indirect alternatives serving your target customer.</li>
-                <li><strong>Positioning Comparison</strong> — Compare pricing models, core features, and differentiation gaps.</li>
+                <li><strong>Positioning Context</strong> — Summarize supported offerings and reported strengths, weaknesses, and market gaps.</li>
                 <li><strong>Landscape Context</strong> — Highlight incumbent strengths and underserved niches backed by public sources.</li>
               </ul>
 
               <div class="upcoming-roadmap-note">
-                <span class="eyebrow">ALSO PLANNED</span>
+                <span class="eyebrow">WORKFLOW ACCESS</span>
                 <p>
                   <strong>Complete workflow</strong> — Use “Run complete 3-agent workflow” above to execute all three agents sequentially.
                 </p>
@@ -336,7 +344,7 @@
               <h2 id="results-title" tabindex="-1">Structured research, <em>transparent evidence.</em></h2>
               <p class="results-notice" id="results-notice"></p>
             </div>
-            <span class="results-edition">PITCHCHECK<br>REPORT<br><b>01+02</b></span>
+            <span class="results-edition">PITCHCHECK<br>REPORT<br><b>01+02+03</b></span>
           </header>
 
           <!-- NAVIGATION & MARKET ANALYSIS ACTION BAR -->

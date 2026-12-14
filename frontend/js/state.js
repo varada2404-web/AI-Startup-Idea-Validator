@@ -3,7 +3,36 @@
  * Preserves submitted startup context and ensures Agent 2 failures never erase Agent 1 results.
  */
 
-import { MAX_HINT_LENGTH, MAX_TARGET_CUSTOMER_LENGTH } from "./config.js";
+import {
+  MAX_HINT_LENGTH, MAX_IDEA_LENGTH, MAX_GEOGRAPHY_LENGTH,
+  MAX_TARGET_CUSTOMER_LENGTH, MIN_GEOGRAPHY_LENGTH, MIN_IDEA_LENGTH,
+} from "./config.js";
+
+const AGENT_STATUSES = new Set(["idle", "waiting", "running", "succeeded", "failed", "skipped"]);
+
+function characterLength(value) {
+  return Array.from(value).length;
+}
+
+export function validateSubmissionFields({ idea = "", target_geography = "", target_customer = "" } = {}) {
+  const fields = {
+    idea: typeof idea === "string" ? idea.trim() : "",
+    target_geography: typeof target_geography === "string" ? target_geography.trim() : "",
+    target_customer: typeof target_customer === "string" ? target_customer.trim() : "",
+  };
+  const lengths = Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, characterLength(value)]));
+  const errors = { idea: "", target_geography: "", target_customer: "" };
+  if (lengths.idea < MIN_IDEA_LENGTH) errors.idea = `Enter at least ${MIN_IDEA_LENGTH} characters for your startup idea.`;
+  else if (lengths.idea > MAX_IDEA_LENGTH) errors.idea = `Startup idea must be at most ${MAX_IDEA_LENGTH.toLocaleString()} characters.`;
+  if (lengths.target_geography < MIN_GEOGRAPHY_LENGTH) errors.target_geography = `Enter a target geography of at least ${MIN_GEOGRAPHY_LENGTH} characters.`;
+  else if (lengths.target_geography > MAX_GEOGRAPHY_LENGTH) errors.target_geography = `Target geography must be at most ${MAX_GEOGRAPHY_LENGTH} characters.`;
+  if (lengths.target_customer > MAX_TARGET_CUSTOMER_LENGTH) errors.target_customer = `Target customer must be at most ${MAX_TARGET_CUSTOMER_LENGTH} characters.`;
+  return { valid: Object.values(errors).every((message) => !message), fields, errors };
+}
+
+export function normalizeAgentStatus(status, fallback = "waiting") {
+  return AGENT_STATUSES.has(status) ? status : fallback;
+}
 
 function generateIdeaId() {
   const randomPart = Math.random().toString(36).slice(2, 8);
@@ -41,9 +70,9 @@ export function createValidationState() {
       controller: null,
       response: null,
       error: null,
-      agent1: { status: "not_started", output: null, errors: [] },
-      agent2: { status: "not_started", output: null, errors: [] },
-      agent3: { status: "not_started", output: null, errors: [] },
+      agent1: { status: "idle", output: null, errors: [] },
+      agent2: { status: "idle", output: null, errors: [] },
+      agent3: { status: "idle", output: null, errors: [] },
     },
   };
 }
@@ -67,7 +96,7 @@ export function startNewSubmission(state, { idea, target_geography, target_custo
   state.orchestration.response = null;
   state.orchestration.error = null;
   for (const name of ["agent1", "agent2", "agent3"]) {
-    state.orchestration[name] = { status: "not_started", output: null, errors: [] };
+    state.orchestration[name] = { status: "idle", output: null, errors: [] };
   }
   return state.submission;
 }
@@ -100,7 +129,7 @@ export function storeOrchestrationResponse(state, response) {
   for (const name of ["agent1", "agent2", "agent3"]) {
     const result = response[name] || {};
     orchestration[name] = {
-      status: result.status || "not_started",
+      status: normalizeAgentStatus(result.status),
       output: result.output ?? null,
       errors: Array.isArray(result.errors) ? result.errors : [],
     };

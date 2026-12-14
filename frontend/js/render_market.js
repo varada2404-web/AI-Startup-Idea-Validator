@@ -873,7 +873,7 @@ export function renderCombinedSummary(container, state) {
   );
   addKv(dl1, "01 · Idea Research", AGENT_STATUS_LABELS[a1.status] || formatLabel(a1.status));
   addKv(dl1, "02 · Market Analysis", AGENT_STATUS_LABELS[a2.status] || formatLabel(a2.status));
-  addKv(dl1, "03 · Competitor Analysis", "Coming Soon");
+  addKv(dl1, "03 · Competitor Analysis", "Available in complete workflow");
   overviewCard.append(dl1);
 
   // Card 2: Market Opportunity Findings (Calculated vs Evidence-Backed vs Insufficient Evidence)

@@ -1,20 +1,47 @@
-/**
- * Centralized frontend configuration for PitchCheck (Agent 1 + Agent 2).
- * Uses same-origin requests when served by FastAPI; supports separate frontend/backend
- * deployments via window.PITCHCHECK_API_BASE (never hardcoding localhost URLs).
- */
+/** Runtime configuration shared by the PitchCheck browser client. */
 
-export const API_BASE = (
-  typeof window !== "undefined" && window.PITCHCHECK_API_BASE
-    ? String(window.PITCHCHECK_API_BASE)
-    : window.location.origin
-).replace(/\/+$/, "");
+export function resolveApiBase({ configuredBase, origin, hostname } = {}) {
+  const candidate = typeof configuredBase === "string" ? configuredBase.trim() : "";
+  if (candidate) {
+    try {
+      const parsed = new URL(candidate);
+      if (
+        !["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password ||
+        parsed.pathname !== "/" || parsed.search || parsed.hash
+      ) {
+        return null;
+      }
+      return parsed.origin.replace(/\/+$/, "");
+    } catch {
+      return null;
+    }
+  }
 
+  if (["localhost", "127.0.0.1", "::1", "[::1]"].includes(hostname)) {
+    try {
+      return new URL(origin).origin;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+const browserWindow = typeof window === "undefined" ? null : window;
+export const API_BASE = resolveApiBase({
+  configuredBase: browserWindow?.PITCHCHECK_API_BASE,
+  origin: browserWindow?.location?.origin,
+  hostname: browserWindow?.location?.hostname,
+});
+export const API_CONFIGURATION_ERROR = browserWindow?.PITCHCHECK_API_CONFIG_ERROR ||
+  (!API_BASE ? "Set PITCHCHECK_API_BASE to the backend origin before using the hosted frontend." : null);
+
+const endpoint = (path) => API_BASE ? `${API_BASE}${path}` : null;
 export const ENDPOINTS = Object.freeze({
-  health: `${API_BASE}/api/v1/health`,
-  agent1Run: `${API_BASE}/api/v1/agent1/run`,
-  agent2MarketAnalysis: `${API_BASE}/api/v1/agent2/market-analysis`,
-  orchestratorRun: `${API_BASE}/api/v1/orchestrator/run`,
+  health: endpoint("/api/v1/health"),
+  agent1Run: endpoint("/api/v1/agent1/run"),
+  agent2MarketAnalysis: endpoint("/api/v1/agent2/market-analysis"),
+  orchestratorRun: endpoint("/api/v1/orchestrator/run"),
 });
 
 export const REQUEST_TIMEOUT_MS = 120_000;
@@ -22,7 +49,9 @@ export const AGENT2_TIMEOUT_MS = 150_000;
 export const ORCHESTRATOR_TIMEOUT_MS = 420_000;
 
 export const MIN_IDEA_LENGTH = 20;
+export const MAX_IDEA_LENGTH = 4000;
 export const MIN_GEOGRAPHY_LENGTH = 2;
+export const MAX_GEOGRAPHY_LENGTH = 120;
 export const MAX_TARGET_CUSTOMER_LENGTH = 300;
 export const MAX_HINT_LENGTH = 160;
 
