@@ -17,10 +17,12 @@ from app.agents.competitor_analysis.schemas import (
     SourceOccurrence,
 )
 from app.agents.market_analysis.schemas import (
+    ConfidenceLevel,
     CustomerAnalysis,
     EvidenceReliability,
     EvidenceType,
     ExtractedNumericFact,
+    MarketAnalysisExecutionMetadata,
     MarketAnalysisResponse,
     MarketAnalysisStatus,
     MarketEvidenceItem,
@@ -69,8 +71,10 @@ from app.schemas.agent1 import (
     Agent1RunResponse,
 )
 from app.schemas.evidence import (
+    CategoryCoverageStatus,
     EvidenceCategoryGroup,
     EvidencePackage,
+    MetadataQualitySummary,
     PackagedEvidence,
 )
 from app.schemas.idea import IdeaBrief
@@ -95,46 +99,77 @@ def _agent1_output(
     url: str = "https://research.example/india-retail-digitization",
     evidence_id: str = "ev_a1_0001",
     overall_status: Agent1OverallStatus = Agent1OverallStatus.SUCCESS,
+    include_item: bool = True,
 ) -> Agent1RunResponse:
-    item = PackagedEvidence(
-        evidence_id=evidence_id,
-        title="India Retail Digitization Study",
-        url=url,
-        domain="research.example",
-        content_snippet="Independent retail shops increasingly adopt mobile billing apps.",
-        research_category=ResearchCategory.MARKET_RESEARCH,
-        originating_queries=["india retail digitization"],
-        matched_categories=[ResearchCategory.MARKET_RESEARCH],
-        metadata_completeness=0.8,
-    )
-    pkg = EvidencePackage(
-        categories=[
-            EvidenceCategoryGroup(
-                category=ResearchCategory.MARKET_RESEARCH,
-                evidence_items=[item],
-                source_count=1,
+    items = (
+        [
+            PackagedEvidence(
+                evidence_id=evidence_id,
+                title="India Retail Digitization Study",
+                url=url,
+                domain="research.example",
+                content_snippet="Independent retail shops increasingly adopt mobile billing apps.",
+                research_category=ResearchCategory.MARKET_RESEARCH,
+                originating_queries=["india retail digitization"],
+                matched_categories=[ResearchCategory.MARKET_RESEARCH],
+                metadata_completeness=0.8,
             )
-        ],
-        total_unique_sources=1,
-        uncovered_categories=[],
+        ]
+        if include_item
+        else []
+    )
+    groups: list[EvidenceCategoryGroup] = []
+    for cat in ResearchCategory:
+        cat_items = [it for it in items if it.research_category == cat]
+        groups.append(
+            EvidenceCategoryGroup(
+                category=cat,
+                evidence_items=cat_items,
+                total_evidence=len(cat_items),
+                unique_domains=sorted({it.domain for it in cat_items if it.domain}),
+                coverage_status=(
+                    CategoryCoverageStatus.LIMITED if cat_items else CategoryCoverageStatus.NONE
+                ),
+            )
+        )
+    pkg = EvidencePackage(
+        total_sources_received=len(items),
+        unique_sources=len(items),
+        duplicate_sources=0,
+        total_categories=len(groups),
+        categories=groups,
+        metadata_quality_summary=MetadataQualitySummary(
+            average_completeness=0.8 if items else 0.0,
+            complete_metadata_count=len(items),
+            partial_metadata_count=0,
+            minimal_metadata_count=0,
+            missing_field_counts={},
+        ),
+        uncovered_categories=[g.category for g in groups if g.total_evidence == 0],
+        packaging_errors=[],
     )
     meta = Agent1ExecutionMetadata(
-        total_queries_executed=1,
+        idea_analysis_provider="demo",
+        idea_analysis_model="demo",
+        idea_analysis_fallback_used=False,
+        query_planning_provider="demo",
+        query_planning_model="demo",
+        query_planning_fallback_used=False,
+        total_queries=1,
         successful_queries=1,
         failed_queries=0,
-        total_sources_retrieved=1,
-        unique_sources_count=1,
-        packaged_unique_sources=1,
+        total_sources_retrieved=len(items),
+        unique_sources_count=len(items),
+        packaged_unique_sources=len(items),
         duplicate_sources_merged=0,
-        uncovered_categories=[],
-        average_metadata_completeness=0.8,
+        uncovered_categories=pkg.uncovered_categories,
+        average_metadata_completeness=0.8 if items else 0.0,
         overall_status=overall_status,
     )
     idea_brief = IdeaBrief(
-        idea_summary="AI inventory forecasting app for independent Indian retail shops.",
-        core_problem="Manual stock tracking causes frequent stockouts.",
-        proposed_solution="Automated reorder reminders based on sales trends.",
-        target_customer="Independent retail shop owners",
+        problem="Manual stock tracking causes frequent stockouts.",
+        solution="Automated reorder reminders based on sales trends.",
+        target_customers=["Independent retail shop owners"],
         industry="Retail technology",
         business_model="B2B SaaS",
         target_geography="India",
@@ -244,6 +279,18 @@ def _agent2_output(
         customer_analysis=CustomerAnalysis(),
         evidence=[ev],
         limitations=[] if status == MarketAnalysisStatus.COMPLETED else ["Partial sizing only."],
+        overall_confidence=ConfidenceLevel.MEDIUM if include_numeric else ConfidenceLevel.LOW,
+        execution_metadata=MarketAnalysisExecutionMetadata(
+            queries_planned=1,
+            queries_executed=1,
+            successful_queries=1,
+            failed_queries=0,
+            raw_results_count=1,
+            deduplicated_results_count=1,
+            evidence_items_count=1,
+            search_degraded=False,
+            llm_degraded=False,
+        ),
     )
 
 
@@ -299,7 +346,9 @@ def _agent3_output() -> CompetitorReport:
         url=product_url,
         official_url=None,
         competitor_type="direct",
-        classification_basis="Analytical inference: Both target inventory tracking for Indian SMBs.",
+        classification_basis=(
+            "Analytical inference: Both target inventory tracking for Indian SMBs."
+        ),
         domain="vyaparapp.in",
         description="",
         source_urls=[product_url],
@@ -380,7 +429,7 @@ def test_invalid_malformed_and_mismatched_evidence_references_are_detected():
     with pytest.raises(ValidationError):
         StrategicEvidenceRef(claim_ids=["clm bad id"])
 
-    # Unknown canonical source, unknown claim, unknown original source, malformed unnamespaced origin.
+    # Unknown canonical source, unknown claim, unknown origin, and malformed unnamespaced origin.
     bad_refs = StrategicEvidenceRef(
         canonical_source_ids=["csrc_does_not_exist"],
         claim_ids=["clm_does_not_exist"],
@@ -698,7 +747,9 @@ def test_swot_mvp_and_gtm_outputs_validate_cleanly_and_enforce_schema_rules():
             statement="Small retailers rely on manual inventory tracking alongside mobile billing.",
             epistemic_type="analytical_inference",
             evidence_refs=StrategicEvidenceRef(canonical_source_ids=[a1_csrc]),
-            reasoning_basis="Agent 1 evidence shows rising mobile billing adoption among small shops.",
+            reasoning_basis=(
+                "Agent 1 evidence shows rising mobile billing adoption among small shops."
+            ),
             confidence="low",
         ),
         proposed_initial_solution=StrategicFinding(
@@ -892,20 +943,9 @@ def test_sparse_low_reliability_evidence_remains_usable_with_explicit_limitation
     # Unique startup idea with only 1 unverified source from Agent 2, Agent 1/3 empty.
     bundle = aggregate_research_outputs(
         agent1_status=AgentStatus.SUCCEEDED,
-        agent1_output=Agent1RunResponse.model_construct(
-            evidence_package=EvidencePackage(categories=[], total_unique_sources=0),
-            execution_metadata=Agent1ExecutionMetadata(
-                total_queries_executed=1,
-                successful_queries=1,
-                failed_queries=0,
-                total_sources_retrieved=0,
-                unique_sources_count=0,
-                packaged_unique_sources=0,
-                duplicate_sources_merged=0,
-                uncovered_categories=[],
-                average_metadata_completeness=0.0,
-                overall_status=Agent1OverallStatus.NO_SOURCES,
-            ),
+        agent1_output=_agent1_output(
+            overall_status=Agent1OverallStatus.NO_SOURCES,
+            include_item=False,
         ),
         agent2_status=AgentStatus.SUCCEEDED,
         agent2_output=_agent2_output(

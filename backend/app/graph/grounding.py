@@ -24,7 +24,6 @@ from app.graph.contracts import (
     CanonicalClaim,
     CanonicalSourceRecord,
     ResearchAgentId,
-    ResearchDomain,
     SharedInputContext,
 )
 from app.graph.phase2_contracts import (
