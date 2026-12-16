@@ -10,6 +10,7 @@ from typing import Any, Generic, Protocol, TypeVar
 from pydantic import BaseModel, Field, ValidationError
 
 from app.providers.gemini import (
+    GeminiAuthError,
     GeminiConfigError,
     GeminiInvalidResponseError,
     GeminiProvider,
@@ -148,7 +149,7 @@ def _classify_error(exc: Exception) -> str:
         return "rate_limit"
     if isinstance(exc, (GeminiConfigError, GroqConfigError)):
         return "config_error"
-    if isinstance(exc, GroqAuthError):
+    if isinstance(exc, (GeminiAuthError, GroqAuthError)):
         return "auth_error"
     if isinstance(exc, (GeminiUnavailableError, GroqUnavailableError)):
         return "unavailable"
@@ -174,6 +175,7 @@ def _is_retryable_primary_error(exc: Exception, *, fallback_on_invalid_output: b
             GeminiRateLimitError,
             GeminiUnavailableError,
             GeminiConfigError,
+            GeminiAuthError,
         ),
     ):
         return True

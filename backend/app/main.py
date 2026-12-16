@@ -1,6 +1,8 @@
 """FastAPI application entry point for the AI Startup Idea Validator."""
 
+import asyncio
 import os
+import threading
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -35,7 +37,13 @@ from app.agents.web_search.query_planner import (
     QueryPlanValidationError,
 )
 from app.agents.web_search.search_executor import SearchExecutor
+from app.graph.builder import (
+    SHADOW_AGENT1_MAX_CONCURRENT_SEARCHES,
+    LangGraphAgentOrchestrator,
+)
+from app.graph.policies import policy_for_config
 from app.providers.gemini import (
+    GeminiAuthError,
     GeminiConfigError,
     GeminiInvalidResponseError,
     GeminiProvider,
@@ -53,7 +61,10 @@ from app.providers.llm_router import (
     LLMExecutionMetadata,
     LLMFallbackService,
 )
+from app.providers.search.base import SemaphoreBoundedSearchProvider
+from app.providers.search.budget import UnifiedProviderCallBudget
 from app.providers.tavily import (
+    BoundedSyncSearchProvider,
     TavilyAuthError,
     TavilyConfigError,
     TavilyProvider,
@@ -207,11 +218,17 @@ def get_query_planner(
     return QueryPlanner(llm_service=llm_service)
 
 
-def get_tavily_provider(request: Request) -> TavilyProvider | DemoLegacySearchProvider:
-    """Select local deterministic search in DEMO and Tavily only in LIVE."""
+def get_tavily_provider(
+    request: Request,
+) -> TavilyProvider | BoundedSyncSearchProvider | DemoLegacySearchProvider:
+    """Select local deterministic search in DEMO and semaphore-bounded Tavily in LIVE."""
     if request.app.state.config.mode == "demo":
         return DemoLegacySearchProvider()
-    return TavilyProvider()
+    provider = TavilyProvider()
+    sync_semaphore = getattr(request.app.state, "sync_provider_semaphore", None)
+    if isinstance(sync_semaphore, (threading.BoundedSemaphore, UnifiedProviderCallBudget)):
+        return BoundedSyncSearchProvider(provider, sync_semaphore)
+    return provider
 
 
 def get_search_executor(
@@ -256,11 +273,53 @@ async def get_sequential_agent_orchestrator(
     request: Request,
     agent1_runner: Agent1Runner = Depends(get_agent1_runner),
     agent2_agent: MarketAnalysisAgent = Depends(get_market_analysis_agent),
-) -> AsyncIterator[SequentialAgentOrchestrator]:
-    """Build the cross-agent runner using the same Agent 1/2 dependencies as standalone routes."""
+) -> AsyncIterator[LangGraphAgentOrchestrator]:
+    """Build the per-request parallel Phase 1 LangGraph orchestrator with safe provider lifecycle.
+
+    Preserves the dependency name for backward compatibility with callers and test
+    overrides while running START -> prepare_context -> parallel [Agent 1, Agent 2,
+    Agent 3] -> research_join -> END under a unified process-wide provider call
+    budget, deadline/timeout policies, and bounded LIVE retries.
+    """
     config = request.app.state.config
     # App-scoped search provider is owned and closed by the app lifespan, never here.
-    search_provider = request.app.state.pipeline_runner.provider
+    raw_search_provider = request.app.state.pipeline_runner.provider
+    provider_semaphore = getattr(request.app.state.pipeline_runner, "provider_semaphore", None)
+    search_provider = (
+        SemaphoreBoundedSearchProvider(raw_search_provider, provider_semaphore)
+        if config.mode == "live"
+        and isinstance(provider_semaphore, (asyncio.Semaphore, UnifiedProviderCallBudget))
+        else raw_search_provider
+    )
+    orchestrator_search_concurrency = max(
+        1,
+        min(SHADOW_AGENT1_MAX_CONCURRENT_SEARCHES, config.max_concurrent_provider_calls),
+    )
+
+    # Enable bounded concurrent searches for Agent 1 on the orchestrator path without
+    # altering standalone /api/v1/agent1/run defaults or injected test doubles.
+    effective_agent1_runner = agent1_runner
+    if (
+        isinstance(agent1_runner, Agent1Runner)
+        and isinstance(getattr(agent1_runner, "_search_executor", None), SearchExecutor)
+        and agent1_runner._search_executor.max_concurrent_searches == 1
+        and orchestrator_search_concurrency > 1
+    ):
+        base_executor = agent1_runner._search_executor
+        effective_agent1_runner = Agent1Runner(
+            idea_analyzer=agent1_runner._idea_analyzer,
+            query_planner=agent1_runner._query_planner,
+            search_executor=SearchExecutor(
+                provider=base_executor._provider,
+                max_results_per_query=base_executor._max_results_per_query,
+                search_depth=base_executor._search_depth,
+                min_content_length=base_executor._min_content_length,
+                min_relevance_score=base_executor._min_relevance_score,
+                max_concurrent_searches=orchestrator_search_concurrency,
+            ),
+            evidence_packager=agent1_runner._evidence_packager,
+        )
+
     llm_provider = None
     if config.mode == "live":
         from app.providers.llm.competitor_analysis import GeminiCompetitorAnalysisProvider
@@ -269,11 +328,18 @@ async def get_sequential_agent_orchestrator(
     agent3_agent = CompetitorDiscoveryAgent(
         search_provider=search_provider,
         llm_provider=llm_provider,
+        max_concurrent_searches=orchestrator_search_concurrency,
     )
-    orchestrator = SequentialAgentOrchestrator(
-        agent1_runner=agent1_runner,
+    execution_policy = policy_for_config(
+        config,
+        enable_live_retries=config.mode == "live",
+    )
+    orchestrator = LangGraphAgentOrchestrator(
+        agent1_runner=effective_agent1_runner,
         agent2_agent=agent2_agent,
         agent3_agent=agent3_agent,
+        policy=execution_policy,
+        topology="parallel",
     )
     try:
         yield orchestrator
@@ -281,6 +347,9 @@ async def get_sequential_agent_orchestrator(
         close = getattr(llm_provider, "aclose", None)
         if callable(close):
             await close()
+
+
+get_orchestrator = get_sequential_agent_orchestrator
 
 
 @app.get("/", response_model=HealthResponse, tags=["Health"])
@@ -341,6 +410,11 @@ def analyze_startup_idea_endpoint(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="AI analysis service is not configured. Ensure GEMINI_API_KEY is set.",
         ) from exc
+    except GeminiAuthError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="AI analysis service authentication failed.",
+        ) from exc
     except GeminiTimeoutError as exc:
         raise HTTPException(
             status_code=status.HTTP_504_GATEWAY_TIMEOUT,
@@ -392,6 +466,11 @@ def plan_research_endpoint(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="AI research planning service is not configured. Ensure GEMINI_API_KEY is set.",
+        ) from exc
+    except GeminiAuthError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="AI research planning service authentication failed.",
         ) from exc
     except GeminiTimeoutError as exc:
         raise HTTPException(
@@ -489,6 +568,14 @@ def run_agent1_endpoint(
             detail={
                 "error": "llm_not_configured",
                 "message": "AI service is not configured. Ensure GEMINI_API_KEY is set.",
+            },
+        ) from exc
+    except GeminiAuthError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail={
+                "error": "llm_auth_failed",
+                "message": "AI service authentication failed during Agent 1 execution.",
             },
         ) from exc
     except GeminiTimeoutError as exc:
@@ -603,6 +690,40 @@ def run_agent2_market_analysis(
         ) from exc
 
 
+async def acquire_live_run_slot(request: Request) -> AsyncIterator[None]:
+    """Enforce unified process-wide LIVE admission control before constructing providers.
+
+    Acquires a slot under ``live_submission_lock`` shared with ``/api/v1/validations``
+    and always releases it synchronously in ``finally`` so exceptions, timeouts, and
+    task cancellations cannot leak capacity.
+    """
+    config = request.app.state.config
+    acquired = False
+    if config.mode == "live":
+        async with request.app.state.live_submission_lock:
+            active_tasks = sum(not task.done() for task in request.app.state.tasks.values())
+            active_orchestrations = getattr(request.app.state, "active_live_orchestrations", 0)
+            if active_tasks + active_orchestrations >= config.max_active_live_runs:
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail={
+                        "code": "live_run_limit",
+                        "message": (
+                            "The maximum number of active LIVE validations has been reached. "
+                            "Wait for the active run to finish, then try again."
+                        ),
+                    },
+                )
+            request.app.state.active_live_orchestrations = active_orchestrations + 1
+            acquired = True
+    try:
+        yield
+    finally:
+        if acquired:
+            current = getattr(request.app.state, "active_live_orchestrations", 1)
+            request.app.state.active_live_orchestrations = max(0, current - 1)
+
+
 @app.post(
     "/api/v1/orchestrator/run",
     response_model=OrchestrationResponse,
@@ -611,11 +732,16 @@ def run_agent2_market_analysis(
 )
 async def run_sequential_orchestration(
     payload: StartupSubmission,
-    orchestrator: SequentialAgentOrchestrator = Depends(get_sequential_agent_orchestrator),
+    _live_slot: None = Depends(acquire_live_run_slot),
+    orchestrator: LangGraphAgentOrchestrator | SequentialAgentOrchestrator = Depends(
+        get_sequential_agent_orchestrator
+    ),
 ) -> OrchestrationResponse:
-    """Run Agent 1, Agent 2, and Agent 3 sequentially with typed per-agent outcomes."""
+    """Run parallel Phase 1 (Agent 1, Agent 2, Agent 3) + join via LangGraph orchestration."""
     try:
         return await orchestrator.run(payload)
+    except HTTPException:
+        raise
     except Exception as exc:
         # Keep unexpected request-level failures safe for clients. Agent-specific
         # failures are normally represented in the typed orchestration response.

@@ -843,8 +843,32 @@ export function renderCombinedSummary(container, state) {
   clearChildren(container);
 
   const sub = state.submission;
-  const a1 = state.agent1;
-  const a2 = state.agent2;
+  const orch = state.orchestration;
+  const hasPreservedStandalone = Boolean(
+    orch?.cancelled && (state.agent1.result || state.agent2.result),
+  );
+  const orchActive = Boolean(
+    !hasPreservedStandalone &&
+      (orch?.isRunning || orch?.response || orch?.cancelled || orch?.error),
+  );
+
+  const a1Status = orchActive ? orch.agent1?.status || "idle" : state.agent1.status;
+  const a1Output = orchActive ? orch.agent1?.output || null : state.agent1.result;
+  const a2Status = orchActive ? orch.agent2?.status || "idle" : state.agent2.status;
+  const a2Output = orchActive ? orch.agent2?.output || null : state.agent2.result;
+  const a2Error = orchActive
+    ? orch.agent2?.errors?.map((item) => item?.message).filter(Boolean).join(" ") || orch.error
+    : state.agent2.error;
+  const a3Status = orchActive
+    ? orch.cancelled && !orch.agent3?.output
+      ? "cancelled"
+      : orch.agent3?.status || "idle"
+    : orch?.cancelled
+      ? "cancelled"
+      : null;
+  const a3Output = orchActive ? orch.agent3?.output || null : null;
+
+  const statusText = (status) => AGENT_STATUS_LABELS[status] || formatLabel(status);
 
   const addKv = (dl, label, value) => {
     const row = el("div", "summary-kv-row");
@@ -855,25 +879,34 @@ export function renderCombinedSummary(container, state) {
   // Card 1: Startup Idea Summary & Research Completion Status
   const overviewCard = el("article", "summary-agent-card");
   const head1 = el("div", "summary-agent-head");
-  head1.append(
-    el("h4", "summary-agent-title", "Idea Summary & Agent Status"),
-    createBadge("No Synthetic Score", "neutral"),
-  );
+  const badges1 = el("div", "inline-chip-cluster");
+  if (state.health?.mode === "DEMO") {
+    badges1.append(createBadge("DEMO · Simulated", "warn"));
+  } else if (state.health?.mode === "LIVE") {
+    badges1.append(createBadge("LIVE Research", "user"));
+  }
+  badges1.append(createBadge("No Synthetic Score", "neutral"));
+  head1.append(el("h4", "summary-agent-title", "Idea Summary & Research Status"), badges1);
   overviewCard.append(head1);
 
   const dl1 = el("dl", "summary-kv-list");
-  addKv(dl1, "Startup Idea", sub?.idea);
-  addKv(dl1, "Target Geography", sub?.targetGeography);
+  addKv(dl1, "Startup Idea", sub?.idea || orch?.response?.submission?.idea);
+  addKv(dl1, "Target Geography", sub?.targetGeography || orch?.response?.submission?.target_geography);
   addKv(
     dl1,
     "Target Customer",
     sub?.targetCustomer ||
-      (a1.result?.idea_brief?.target_customers || []).slice(0, 2).join(", ") ||
+      orch?.response?.submission?.target_customer ||
+      (a1Output?.idea_brief?.target_customers || []).slice(0, 2).join(", ") ||
       "Not specified",
   );
-  addKv(dl1, "01 · Idea Research", AGENT_STATUS_LABELS[a1.status] || formatLabel(a1.status));
-  addKv(dl1, "02 · Market Analysis", AGENT_STATUS_LABELS[a2.status] || formatLabel(a2.status));
-  addKv(dl1, "03 · Competitor Analysis", "Available in complete workflow");
+  addKv(dl1, "Idea Research", statusText(a1Status));
+  addKv(dl1, "Market Analysis", statusText(a2Status));
+  addKv(
+    dl1,
+    "Competitor Intelligence",
+    a3Status ? statusText(a3Status) : "Included in Validation Report",
+  );
   overviewCard.append(dl1);
 
   // Card 2: Market Opportunity Findings (Calculated vs Evidence-Backed vs Insufficient Evidence)
@@ -882,16 +915,24 @@ export function renderCombinedSummary(container, state) {
   head2.append(
     el("h4", "summary-agent-title", "Market Opportunity Findings"),
     createBadge(
-      a2.result ? "Market Analysis" : AGENT_STATUS_LABELS[a2.status] || "Waiting",
-      a2.result ? "model" : a2.status === "failed" ? "missing" : "neutral",
+      a2Output ? formatLabel(a2Output.status || "Market Analysis") : statusText(a2Status),
+      a2Output
+        ? a2Output.status === "partial"
+          ? "warn"
+          : a2Output.status === "failed"
+            ? "missing"
+            : "model"
+        : a2Status === "failed" || a2Status === "skipped"
+          ? "missing"
+          : "neutral",
     ),
   );
   marketCard.append(head2);
 
-  if (a2.result) {
-    const ov = a2.result.market_overview || {};
-    const size = a2.result.market_size || {};
-    const growth = a2.result.market_growth || {};
+  if (a2Output) {
+    const ov = a2Output.market_overview || {};
+    const size = a2Output.market_size || {};
+    const growth = a2Output.market_growth || {};
     const dl2 = el("dl", "summary-kv-list");
     addKv(dl2, "Industry", `${ov.industry || "—"} · ${ov.sub_industry || "—"}`);
     addKv(dl2, "TAM", formatMarketSizeValue(size.tam, size.currency) || "Insufficient evidence to calculate.");
@@ -904,7 +945,7 @@ export function renderCombinedSummary(container, state) {
         ? `${formatGrowthRate(growth.cagr)}${growth.forecast_period ? ` (${growth.forecast_period})` : ""}`
         : "Not available in retrieved evidence",
     );
-    addKv(dl2, "Confidence", formatLabel(a2.result.overall_confidence));
+    addKv(dl2, "Confidence", formatLabel(a2Output.overall_confidence));
     marketCard.append(dl2);
 
     const legend = el("div", "summary-epistemic-row");
@@ -920,64 +961,98 @@ export function renderCombinedSummary(container, state) {
       createBadge("Evidence-Backed Findings", "model"),
     );
     marketCard.append(legend);
-  } else if (a2.status === "running") {
+  } else if (a2Status === "running") {
     marketCard.append(el("p", "empty-inline", "Market Analysis is currently running…"));
-  } else if (a2.status === "failed") {
+  } else if (a2Status === "skipped") {
     marketCard.append(
-      el("p", "empty-inline", a2.error || "Market Analysis did not complete. Your Idea Research results remain intact."),
+      el("p", "empty-inline", "Market Analysis was skipped because Idea Research did not complete."),
+    );
+  } else if (a2Status === "failed") {
+    marketCard.append(
+      el("p", "empty-inline", a2Error || "Market Analysis did not complete. Your Idea Research results remain intact."),
     );
   } else {
     marketCard.append(
       el(
         "p",
         "empty-inline",
-        "Run Market Analysis to add independent market sizing, growth rates, customer demand, and opportunities to this report.",
+        "Generate a Validation Report to evaluate market sizing, growth rates, customer demand, and emerging opportunities.",
       ),
     );
   }
 
-  // Card 3: Key Evidence
+  // Card 3: Key Evidence & Competitor Coverage
   const evidenceCard = el("article", "summary-agent-card");
   const head3 = el("div", "summary-agent-head");
   head3.append(
-    el("h4", "summary-agent-title", "Key Evidence"),
+    el("h4", "summary-agent-title", "Key Evidence & Competitor Coverage"),
     createBadge("Evidence-Backed", "user"),
   );
   evidenceCard.append(head3);
 
   const dl3 = el("dl", "summary-kv-list");
-  if (a1.result) {
-    const m1 = a1.result.execution_metadata || {};
+  if (a1Output) {
+    const m1 = a1Output.execution_metadata || {};
+    const uniqueCount = m1.packaged_unique_sources ?? m1.unique_sources_count ?? a1Output.search_report?.unique_sources_count ?? 0;
+    const uncoveredCount = Array.isArray(m1.uncovered_categories) ? m1.uncovered_categories.length : 0;
     addKv(
       dl3,
       "Idea Research",
-      `${m1.packaged_unique_sources ?? 0} unique sources across ${5 - (m1.uncovered_categories?.length ?? 0)}/5 research dimensions`,
+      `${uniqueCount} unique sources across ${Math.max(0, 5 - uncoveredCount)}/5 research dimensions`,
     );
   } else {
     addKv(dl3, "Idea Research", "No sources retrieved yet");
   }
-  if (a2.result) {
-    const m2 = a2.result.execution_metadata || {};
+  if (a2Output) {
+    const m2 = a2Output.execution_metadata || {};
     addKv(
       dl3,
       "Market Analysis",
-      `${m2.evidence_items_count ?? 0} independent market sources · ${a2.result.industry_opportunities?.length ?? 0} opportunities identified`,
+      `${m2.evidence_items_count ?? a2Output.evidence?.length ?? 0} independent market sources · ${a2Output.industry_opportunities?.length ?? 0} opportunities identified`,
     );
+  } else if (a2Status === "skipped") {
+    addKv(dl3, "Market Analysis", "Skipped (earlier research stage incomplete)");
   } else {
     addKv(dl3, "Market Analysis", "Not run yet");
+  }
+  if (a3Output) {
+    const compCount = Array.isArray(a3Output.competitors) ? a3Output.competitors.length : 0;
+    const srcCount = Array.isArray(a3Output.sources) ? a3Output.sources.length : 0;
+    const evStatus = formatLabel(a3Output.evidence_status || "insufficient");
+    const srchStatus = a3Output.search_status ? ` · Search: ${formatLabel(a3Output.search_status)}` : "";
+    addKv(
+      dl3,
+      "Competitor Intelligence",
+      `${compCount} validated profile${compCount === 1 ? "" : "s"} · ${srcCount} retrieved source${srcCount === 1 ? "" : "s"} · Evidence: ${evStatus}${srchStatus}`,
+    );
+  } else if (a3Status === "skipped") {
+    addKv(dl3, "Competitor Intelligence", "Skipped (earlier research stage incomplete)");
+  } else if (a3Status === "failed") {
+    addKv(dl3, "Competitor Intelligence", "Unavailable (earlier findings preserved)");
+  } else if (a3Status === "cancelled") {
+    addKv(dl3, "Competitor Intelligence", "Cancelled");
+  } else if (a3Status === "running") {
+    addKv(dl3, "Competitor Intelligence", "In progress…");
+  } else {
+    addKv(dl3, "Competitor Intelligence", "Not run yet");
   }
   evidenceCard.append(dl3);
 
   const topSources = [
-    ...(a2.result?.evidence || []).slice(0, 2).map((s) => ({
+    ...(a2Output?.evidence || []).slice(0, 2).map((s) => ({
       title: s.title || s.url,
       url: s.url,
       tag: `Market (${s.source_id})`,
     })),
-    ...(a1.result?.search_report?.sources || []).slice(0, 2).map((s) => ({
+    ...(a1Output?.search_report?.sources || []).slice(0, 2).map((s) => ({
       title: s.title || s.url,
       url: s.url,
       tag: "Idea Research",
+    })),
+    ...(a3Output?.sources || []).slice(0, 2).map((s) => ({
+      title: s.title || s.url,
+      url: s.url,
+      tag: s.source_id ? `Competitors (${s.source_id})` : "Competitors",
     })),
   ];
   if (topSources.length > 0) {
@@ -1002,14 +1077,16 @@ export function renderCombinedSummary(container, state) {
   );
   limitsCard.append(head4);
 
-  const assumptions = a1.result?.idea_brief?.assumptions || [];
-  const missingInfo = a1.result?.idea_brief?.missing_information || [];
-  const marketLimits = a2.result?.limitations || [];
+  const assumptions = a1Output?.idea_brief?.assumptions || [];
+  const missingInfo = a1Output?.idea_brief?.missing_information || [];
+  const marketLimits = a2Output?.limitations || [];
+  const compUnavailable = a3Output?.unavailable_information || [];
 
   const bulletItems = [
     ...assumptions.slice(0, 2).map((item) => `Assumption (Idea Research): ${item}`),
     ...missingInfo.slice(0, 2).map((item) => `Unanswered Question: ${item}`),
     ...marketLimits.slice(0, 2).map((item) => `Limitation (Market Analysis): ${item}`),
+    ...compUnavailable.slice(0, 2).map((item) => `Unavailable (Competitor Intelligence): ${item}`),
   ];
 
   if (bulletItems.length > 0) {
@@ -1021,7 +1098,7 @@ export function renderCombinedSummary(container, state) {
       el(
         "p",
         "empty-inline",
-        "Submit your idea and run active research agents to surface assumptions, limitations, and evidence gaps.",
+        "Generate a Validation Report to surface assumptions, limitations, and evidence gaps.",
       ),
     );
   }
@@ -1031,6 +1108,6 @@ export function renderCombinedSummary(container, state) {
   // Keep the detailed Market Analysis limitations panel synchronized when Agent 2 has results
   renderConfidenceAndLimitationsPanel(
     document.querySelector("#agent2-confidence-panel"),
-    a2.result,
+    a2Output,
   );
 }

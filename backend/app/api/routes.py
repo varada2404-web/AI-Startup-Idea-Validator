@@ -11,6 +11,8 @@ from app.agents.competitor_analysis import CompetitorDiscoveryAgent
 from app.agents.competitor_analysis.schemas import CompetitorReport
 from app.pipeline.runner import PIPELINE_STAGES, PipelineRunner
 from app.pipeline.store import RunStore
+from app.providers.search.base import SemaphoreBoundedSearchProvider
+from app.providers.search.budget import UnifiedProviderCallBudget
 from app.schemas.contracts import (
     ProgressItem,
     ValidationAccepted,
@@ -43,11 +45,20 @@ async def discover_competitors(
     without heuristic competitor claims and with a degraded or insufficient evidence status.
     """
     config = request.app.state.config
-    search_provider = request.app.state.pipeline_runner.provider
+    # App-scoped search provider is owned and closed by the app lifespan, never here.
+    raw_search_provider = request.app.state.pipeline_runner.provider
+    provider_semaphore = getattr(request.app.state.pipeline_runner, "provider_semaphore", None)
+    search_provider = (
+        SemaphoreBoundedSearchProvider(raw_search_provider, provider_semaphore)
+        if config.mode == "live"
+        and isinstance(provider_semaphore, (asyncio.Semaphore, UnifiedProviderCallBudget))
+        else raw_search_provider
+    )
 
     llm_provider = None
     if config.mode == "live":
         from app.providers.llm.competitor_analysis import GeminiCompetitorAnalysisProvider
+
         llm_provider = GeminiCompetitorAnalysisProvider(config)
 
     agent = CompetitorDiscoveryAgent(
@@ -59,8 +70,15 @@ async def discover_competitors(
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail={"code": "competitor_search_failed", "message": str(exc)},
+            detail={
+                "code": "competitor_search_failed",
+                "message": "Competitor analysis could not be completed. Please try again later.",
+            },
         ) from exc
+    finally:
+        close = getattr(llm_provider, "aclose", None)
+        if callable(close):
+            await close()
 
 
 @router.post(
@@ -74,7 +92,9 @@ async def create_validation(payload: ValidationRequest, request: Request) -> Val
     mode = request.app.state.config.mode
     if mode == "live":
         async with request.app.state.live_submission_lock:
-            active = sum(not task.done() for task in request.app.state.tasks.values())
+            active_tasks = sum(not task.done() for task in request.app.state.tasks.values())
+            active_orchestrations = getattr(request.app.state, "active_live_orchestrations", 0)
+            active = active_tasks + active_orchestrations
             if active >= request.app.state.config.max_active_live_runs:
                 raise HTTPException(
                     status_code=status.HTTP_429_TOO_MANY_REQUESTS,

@@ -22,6 +22,10 @@ class GeminiConfigError(GeminiProviderError):
     """Raised when Gemini configuration (such as API key or settings) is missing or invalid."""
 
 
+class GeminiAuthError(GeminiProviderError):
+    """Raised when Gemini rejects authentication credentials (HTTP 401/403)."""
+
+
 class GeminiTimeoutError(GeminiProviderError):
     """Raised when a Gemini API request exceeds the configured timeout."""
 
@@ -130,6 +134,13 @@ class GeminiProvider:
             raise GeminiTimeoutError("Gemini API request timed out.") from exc
         except genai_errors.APIError as exc:
             message_lower = str(exc).lower()
+            if (
+                exc.code in (401, 403)
+                or "unauthenticated" in message_lower
+                or "permission_denied" in message_lower
+                or "api key not valid" in message_lower
+            ):
+                raise GeminiAuthError("Gemini API authentication failed.") from exc
             if exc.code in (408, 504) or "timeout" in message_lower or "deadline" in message_lower:
                 raise GeminiTimeoutError("Gemini API request timed out.") from exc
             if (
@@ -148,6 +159,10 @@ class GeminiProvider:
             raise
         except Exception as exc:
             raise GeminiUnavailableError("Unexpected error communicating with Gemini API.") from exc
+        finally:
+            close = getattr(client, "close", None)
+            if callable(close):
+                close()
 
         text = getattr(response, "text", None)
         if not isinstance(text, str) or not text.strip():

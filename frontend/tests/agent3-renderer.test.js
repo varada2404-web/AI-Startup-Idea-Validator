@@ -179,13 +179,13 @@ test("insufficient evidence stays distinct from successful execution and failure
   insufficient.unavailable_information = ["competitor_profiles", "market_gaps"];
   const successNodes = renderReport(insufficient, "succeeded");
   const root = successNodes["#orchestration-results"];
-  assert.match(successNodes["#orchestration-overall-status"].textContent, /WORKFLOW: SUCCEEDED/);
+  assert.match(successNodes["#orchestration-overall-status"].textContent, /COMPLETED/);
   assert.match(root.textContent, /Evidence: Insufficient/);
   assert.match(root.textContent, /profile-level competitor conclusions as insufficient/);
 
   const failureNodes = renderReport(null, "failed");
   const failureRoot = failureNodes["#orchestration-results"];
-  assert.match(failureRoot.textContent, /This agent did not return an output/);
+  assert.match(failureRoot.textContent, /This section could not be generated for this run/);
   assert.doesNotMatch(failureRoot.textContent, /profile-level competitor conclusions as insufficient/);
 });
 

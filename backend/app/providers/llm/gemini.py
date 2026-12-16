@@ -1,4 +1,4 @@
-﻿"""Asynchronous Gemini implementation for Agent 1 idea understanding."""
+"""Asynchronous Gemini implementation for Agent 1 idea understanding."""
 
 import asyncio
 import hashlib
@@ -24,7 +24,11 @@ PROMPT_PATH = Path(__file__).resolve().parents[2] / "prompts" / "idea_brief_v1.t
 
 
 class GeminiIdeaBriefOutput(IdeaBrief):
-    """Strict response contract for the SDK, with M1 validation inherited."""
+    """Gemini wire-compatible response contract (omits extra='forbid' for REST API schema)."""
+
+
+class _StrictGeminiIdeaBriefOutput(IdeaBrief):
+    """Strict local parser rejecting unexpected keys after Gemini returns JSON."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -187,7 +191,8 @@ class GeminiIdeaUnderstandingProvider:
         try:
             parsed = getattr(response, "parsed", None)
             if parsed is not None:
-                return GeminiIdeaBriefOutput.model_validate(parsed)
+                payload_obj = parsed.model_dump() if isinstance(parsed, IdeaBrief) else parsed
+                return _StrictGeminiIdeaBriefOutput.model_validate(payload_obj)
             text = getattr(response, "text", None)
             if not isinstance(text, str) or not text.strip():
                 raise self._failure(
@@ -199,7 +204,7 @@ class GeminiIdeaUnderstandingProvider:
                 raise self._failure(
                     "malformed_response", "Gemini returned malformed structured output."
                 ) from None
-            return GeminiIdeaBriefOutput.model_validate(payload)
+            return _StrictGeminiIdeaBriefOutput.model_validate(payload)
         except ValidationError:
             raise self._failure(
                 "schema_validation_failed",

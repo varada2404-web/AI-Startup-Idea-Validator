@@ -48,6 +48,13 @@ function clampText(value, maxLength) {
 
 export function createValidationState() {
   return {
+    health: {
+      status: "connecting", // connecting | online | offline
+      mode: null, // DEMO | LIVE | null
+      liveResearch: null,
+      label: "CONNECTING",
+      error: null,
+    },
     submission: null,
     agent1: {
       status: "not_started", // not_started | running | completed | partial | failed
@@ -67,6 +74,8 @@ export function createValidationState() {
     orchestration: {
       isRunning: false,
       status: "not_started",
+      cancelled: false,
+      cancelMessage: null,
       controller: null,
       response: null,
       error: null,
@@ -92,6 +101,8 @@ export function startNewSubmission(state, { idea, target_geography, target_custo
   state.agent2.standalone = false;
   state.orchestration.isRunning = false;
   state.orchestration.status = "not_started";
+  state.orchestration.cancelled = false;
+  state.orchestration.cancelMessage = null;
   state.orchestration.controller = null;
   state.orchestration.response = null;
   state.orchestration.error = null;
@@ -126,6 +137,9 @@ export function storeOrchestrationResponse(state, response) {
   const orchestration = state.orchestration;
   orchestration.response = response;
   orchestration.status = response.overall_status;
+  orchestration.cancelled = false;
+  orchestration.cancelMessage = null;
+  orchestration.error = null;
   for (const name of ["agent1", "agent2", "agent3"]) {
     const result = response[name] || {};
     orchestration[name] = {
@@ -134,6 +148,109 @@ export function storeOrchestrationResponse(state, response) {
       errors: Array.isArray(result.errors) ? result.errors : [],
     };
   }
+}
+
+export function snapshotCompletedUpstream(state) {
+  const standaloneA1 =
+    (state.agent1.status === "completed" || state.agent1.status === "partial") &&
+    state.agent1.result !== null
+      ? {
+          status: state.agent1.status,
+          result: state.agent1.result,
+          error: state.agent1.error,
+        }
+      : null;
+  const standaloneA2 =
+    (state.agent2.status === "completed" || state.agent2.status === "partial") &&
+    state.agent2.result !== null
+      ? {
+          status: state.agent2.status,
+          result: state.agent2.result,
+          error: state.agent2.error,
+          standalone: state.agent2.standalone,
+        }
+      : null;
+  const orchA1 =
+    state.orchestration.agent1?.status === "succeeded" &&
+    state.orchestration.agent1?.output !== null
+      ? {
+          status: state.orchestration.agent1.status,
+          output: state.orchestration.agent1.output,
+          errors: [...(state.orchestration.agent1.errors || [])],
+        }
+      : null;
+  const orchA2 =
+    state.orchestration.agent2?.status === "succeeded" &&
+    state.orchestration.agent2?.output !== null
+      ? {
+          status: state.orchestration.agent2.status,
+          output: state.orchestration.agent2.output,
+          errors: [...(state.orchestration.agent2.errors || [])],
+        }
+      : null;
+  return {
+    agent1: standaloneA1,
+    agent2: standaloneA2,
+    orchestrationAgent1: orchA1,
+    orchestrationAgent2: orchA2,
+    orchestrationRunId: state.orchestration.response?.run_id || null,
+    orchestrationSubmission: state.orchestration.response?.submission || null,
+  };
+}
+
+export function applyOrchestrationCancellation(state, snapshot, cancelMessage) {
+  state.orchestration.cancelled = true;
+  state.orchestration.status = "cancelled";
+  state.orchestration.error = null;
+  state.orchestration.cancelMessage = cancelMessage;
+
+  if (snapshot?.agent1) {
+    state.agent1.status = snapshot.agent1.status;
+    state.agent1.result = snapshot.agent1.result;
+    state.agent1.error = null;
+  }
+  if (snapshot?.agent2) {
+    state.agent2.status = snapshot.agent2.status;
+    state.agent2.result = snapshot.agent2.result;
+    state.agent2.error = null;
+    state.agent2.standalone = Boolean(snapshot.agent2.standalone);
+  }
+
+  const preservedOrchA1 = snapshot?.orchestrationAgent1 || null;
+  const preservedOrchA2 = snapshot?.orchestrationAgent2 || null;
+
+  state.orchestration.agent1 = preservedOrchA1
+    ? { ...preservedOrchA1 }
+    : { status: "idle", output: null, errors: [] };
+  state.orchestration.agent2 = preservedOrchA2
+    ? { ...preservedOrchA2 }
+    : { status: "idle", output: null, errors: [] };
+  state.orchestration.agent3 = { status: "idle", output: null, errors: [] };
+
+  if (preservedOrchA1 || preservedOrchA2) {
+    state.orchestration.response = {
+      run_id: snapshot.orchestrationRunId || state.submission?.ideaId || "",
+      submission: snapshot.orchestrationSubmission || null,
+      overall_status: "cancelled",
+      agent1: { ...state.orchestration.agent1 },
+      agent2: { ...state.orchestration.agent2 },
+      agent3: { status: "idle", output: null, errors: [] },
+    };
+  } else {
+    state.orchestration.response = null;
+  }
+}
+
+export function applyOrchestrationFailure(state, errorMessage) {
+  state.orchestration.cancelled = false;
+  state.orchestration.cancelMessage = null;
+  state.orchestration.status = "failed";
+  state.orchestration.error = errorMessage;
+  state.orchestration.response = null;
+  // A request-level failure provides no trustworthy per-agent outcome.
+  state.orchestration.agent1 = { status: "failed", output: null, errors: [] };
+  state.orchestration.agent2 = { status: "waiting", output: null, errors: [] };
+  state.orchestration.agent3 = { status: "waiting", output: null, errors: [] };
 }
 
 /**
@@ -184,6 +301,7 @@ export function hasAnyResults(state) {
     state.agent2.result !== null ||
     state.orchestration.response !== null ||
     state.orchestration.isRunning ||
+    state.orchestration.cancelled ||
     state.orchestration.error !== null
   );
 }

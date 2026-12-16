@@ -21,6 +21,7 @@ from app.agents.web_search.query_planner import (
     QueryPlanValidationError,
 )
 from app.providers.gemini import (
+    GeminiAuthError,
     GeminiConfigError,
     GeminiInvalidResponseError,
     GeminiRateLimitError,
@@ -244,6 +245,7 @@ _PROVIDER_UNAVAILABLE_EXCEPTIONS: tuple[type[BaseException], ...] = (
 )
 
 _CONFIG_OR_AUTH_EXCEPTIONS: tuple[type[BaseException], ...] = (
+    GeminiAuthError,
     GeminiConfigError,
     GroqConfigError,
     GroqAuthError,

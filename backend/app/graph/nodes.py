@@ -23,6 +23,9 @@ from app.agents.orchestrator.schemas import (
     StartupSubmission,
 )
 from app.agents.web_search.agent1_runner import Agent1Runner
+from app.graph.aggregator import aggregate_research_outputs
+from app.graph.context import prepare_shared_input_context
+from app.graph.contracts import SharedInputContext
 from app.graph.policies import (
     DEFAULT_EXECUTION_POLICY,
     GraphExecutionPolicy,
@@ -32,11 +35,16 @@ from app.graph.policies import (
     is_valid_monotonic,
     remaining_budget_seconds,
 )
-from app.graph.routing import NODE_AGENT1, NODE_AGENT2, NODE_AGENT3, NODE_AGGREGATE
+from app.graph.routing import (
+    NODE_AGENT1,
+    NODE_AGENT2,
+    NODE_AGENT3,
+    NODE_AGGREGATE,
+    NODE_RESEARCH_JOIN,
+)
 from app.graph.state import (
     Agent3ContextMode,
     OrchestrationGraphState,
-    default_execution_metadata,
 )
 from app.schemas.agent1 import Agent1RunResponse
 from app.schemas.idea import StartupIdeaInput
@@ -63,6 +71,32 @@ def _supports_explicit_kwarg(fn: object, name: str) -> bool:
         inspect.Parameter.POSITIONAL_OR_KEYWORD,
         inspect.Parameter.KEYWORD_ONLY,
     )
+
+
+def _supports_kwarg_or_var_keyword(fn: object, name: str) -> bool:
+    """Return True if callable accepts a keyword argument explicitly or via **kwargs."""
+    if _supports_explicit_kwarg(fn, name):
+        return True
+    if not callable(fn):
+        return False
+    try:
+        return any(
+            param.kind == inspect.Parameter.VAR_KEYWORD
+            for param in inspect.signature(fn).parameters.values()
+        )
+    except (TypeError, ValueError):
+        return False
+
+
+def _resolve_shared_context(
+    state: OrchestrationGraphState,
+    submission: StartupSubmission,
+) -> SharedInputContext:
+    """Return SharedInputContext from state or deterministically prepare it read-only."""
+    existing = state.get("shared_context")
+    if isinstance(existing, SharedInputContext):
+        return existing
+    return prepare_shared_input_context(submission)
 
 
 def _resolve_submission(state: OrchestrationGraphState) -> StartupSubmission:
@@ -137,14 +171,6 @@ def _elapsed_ms(started: object, ended: object) -> int:
     return max(0, round(elapsed))
 
 
-def _updated_timings(
-    state: OrchestrationGraphState, node_name: str, elapsed_ms: int
-) -> dict[str, int]:
-    timings = dict(state.get("node_timings_ms") or {})
-    timings[node_name] = elapsed_ms
-    return timings
-
-
 def _build_retry_record(
     *,
     attempts: int,
@@ -162,32 +188,51 @@ def _build_retry_record(
     }
 
 
-def _updated_metadata(
-    state: OrchestrationGraphState,
+def _metadata_delta(
     policy: GraphExecutionPolicy,
     *,
-    agent_retry_node: str | None = None,
-    agent_retry_record: dict[str, object] | None = None,
-    **updates: object,
+    agent_retry_node: str,
+    agent_retry_record: dict[str, object],
+    budget_exhausted_at: str | None = None,
 ) -> dict[str, object]:
-    metadata = default_execution_metadata(policy)
-    existing = state.get("execution_metadata")
-    if isinstance(existing, dict):
-        for key, value in existing.items():
-            if key == "agent_retries" and isinstance(value, dict):
-                merged_retries = metadata["agent_retries"]
-                assert isinstance(merged_retries, dict)
-                for agent_key, record in value.items():
-                    if isinstance(record, dict):
-                        merged_retries[agent_key] = copy.deepcopy(record)
-            else:
-                metadata[key] = copy.deepcopy(value)
-    metadata.update(updates)
-    if agent_retry_node is not None and agent_retry_record is not None:
-        agent_retries = metadata["agent_retries"]
-        assert isinstance(agent_retries, dict)
-        agent_retries[agent_retry_node] = copy.deepcopy(agent_retry_record)
-    return metadata
+    """Build a minimal single-agent delta for `execution_metadata` reducer merging."""
+    delta: dict[str, object] = {
+        "workflow_timeout_seconds": policy.workflow_timeout_seconds,
+        "agent2_failure_policy": policy.agent2_failure_policy,
+        "retries_enabled": policy.retries_enabled,
+        "agent_retries": {
+            agent_retry_node: copy.deepcopy(agent_retry_record),
+        },
+    }
+    if budget_exhausted_at is not None:
+        delta["budget_exhausted_at"] = budget_exhausted_at
+    return delta
+
+
+def _node_observability_update(
+    node_name: str,
+    policy: GraphExecutionPolicy,
+    *,
+    elapsed_ms: int,
+    attempts: int,
+    retry_record: dict[str, object],
+    budget_exhausted: bool = False,
+) -> OrchestrationGraphState:
+    """Build parallel-safe delta updates for shared observability metadata channels."""
+    update: OrchestrationGraphState = {
+        "node_timings_ms": {node_name: elapsed_ms},
+        "node_attempts": {node_name: attempts},
+        "node_retries": {node_name: copy.deepcopy(retry_record)},
+        "execution_metadata": _metadata_delta(
+            policy,
+            agent_retry_node=node_name,
+            agent_retry_record=retry_record,
+            budget_exhausted_at=node_name if budget_exhausted else None,
+        ),
+    }
+    if budget_exhausted:
+        update["budget_exhausted_nodes"] = [node_name]
+    return update
 
 
 def _failed_result_for_exception(agent: AgentName, exc: BaseException) -> AgentResult:
@@ -255,6 +300,11 @@ def make_agent1_node(
     async def agent1_node(state: OrchestrationGraphState) -> OrchestrationGraphState:
         started = clock()
         submission = _resolve_submission(state)
+        submission_fields: OrchestrationGraphState = (
+            {}
+            if isinstance(state.get("submission"), StartupSubmission)
+            else {"submission": submission}
+        )
         wf_started, deadline, initialized_now = _resolve_deadline(state, active_policy, started)
         deadline_fields = _deadline_update(wf_started, deadline, initialized_now)
         node_timeout = effective_node_timeout(
@@ -267,24 +317,24 @@ def make_agent1_node(
             failed = _budget_exhausted_result(AgentName.AGENT1)
             return {
                 **deadline_fields,
-                "submission": submission,
+                **submission_fields,
                 "agent1_status": failed.status,
                 "agent1_output": None,
                 "agent1_errors": failed.errors,
                 "agent1_attempts": 0,
-                "node_timings_ms": _updated_timings(state, NODE_AGENT1, 0),
-                "execution_metadata": _updated_metadata(
-                    state,
+                **_node_observability_update(
+                    NODE_AGENT1,
                     active_policy,
-                    agent_retry_node=NODE_AGENT1,
-                    agent_retry_record=_build_retry_record(
+                    elapsed_ms=0,
+                    attempts=0,
+                    retry_record=_build_retry_record(
                         attempts=0,
                         retries=0,
                         retry_reasons=[],
                         backoff_durations_seconds=[],
                         retry_stop_reason="workflow_deadline_exhausted",
                     ),
-                    budget_exhausted_at=NODE_AGENT1,
+                    budget_exhausted=True,
                 ),
             }
 
@@ -299,19 +349,17 @@ def make_agent1_node(
             failed = _failed_result_for_exception(AgentName.AGENT1, exc)
             return {
                 **deadline_fields,
-                "submission": submission,
+                **submission_fields,
                 "agent1_status": failed.status,
                 "agent1_output": None,
                 "agent1_errors": failed.errors,
                 "agent1_attempts": 0,
-                "node_timings_ms": _updated_timings(
-                    state, NODE_AGENT1, _elapsed_ms(started, clock())
-                ),
-                "execution_metadata": _updated_metadata(
-                    state,
+                **_node_observability_update(
+                    NODE_AGENT1,
                     active_policy,
-                    agent_retry_node=NODE_AGENT1,
-                    agent_retry_record=_build_retry_record(
+                    elapsed_ms=_elapsed_ms(started, clock()),
+                    attempts=0,
+                    retry_record=_build_retry_record(
                         attempts=0,
                         retries=0,
                         retry_reasons=[],
@@ -338,26 +386,24 @@ def make_agent1_node(
                     failed = _budget_exhausted_result(AgentName.AGENT1)
                     return {
                         **deadline_fields,
-                        "submission": submission,
+                        **submission_fields,
                         "agent1_status": failed.status,
                         "agent1_output": None,
                         "agent1_errors": failed.errors,
                         "agent1_attempts": attempts,
-                        "node_timings_ms": _updated_timings(
-                            state, NODE_AGENT1, _elapsed_ms(started, clock())
-                        ),
-                        "execution_metadata": _updated_metadata(
-                            state,
+                        **_node_observability_update(
+                            NODE_AGENT1,
                             active_policy,
-                            agent_retry_node=NODE_AGENT1,
-                            agent_retry_record=_build_retry_record(
+                            elapsed_ms=_elapsed_ms(started, clock()),
+                            attempts=attempts,
+                            retry_record=_build_retry_record(
                                 attempts=attempts,
                                 retries=retries,
                                 retry_reasons=retry_reasons,
                                 backoff_durations_seconds=backoff_durations,
                                 retry_stop_reason="deadline_exhausted_during_backoff",
                             ),
-                            budget_exhausted_at=NODE_AGENT1,
+                            budget_exhausted=True,
                         ),
                     }
                 retries += 1
@@ -415,19 +461,17 @@ def make_agent1_node(
                 failed = _failed_result_for_exception(AgentName.AGENT1, last_exc)
                 return {
                     **deadline_fields,
-                    "submission": submission,
+                    **submission_fields,
                     "agent1_status": failed.status,
                     "agent1_output": None,
                     "agent1_errors": failed.errors,
                     "agent1_attempts": attempts,
-                    "node_timings_ms": _updated_timings(
-                        state, NODE_AGENT1, _elapsed_ms(started, clock())
-                    ),
-                    "execution_metadata": _updated_metadata(
-                        state,
+                    **_node_observability_update(
+                        NODE_AGENT1,
                         active_policy,
-                        agent_retry_node=NODE_AGENT1,
-                        agent_retry_record=_build_retry_record(
+                        elapsed_ms=_elapsed_ms(started, clock()),
+                        attempts=attempts,
+                        retry_record=_build_retry_record(
                             attempts=attempts,
                             retries=retries,
                             retry_reasons=retry_reasons,
@@ -450,26 +494,24 @@ def make_agent1_node(
                 failed = _budget_exhausted_result(AgentName.AGENT1)
                 return {
                     **deadline_fields,
-                    "submission": submission,
+                    **submission_fields,
                     "agent1_status": failed.status,
                     "agent1_output": None,
                     "agent1_errors": failed.errors,
                     "agent1_attempts": attempts,
-                    "node_timings_ms": _updated_timings(
-                        state, NODE_AGENT1, _elapsed_ms(started, clock())
-                    ),
-                    "execution_metadata": _updated_metadata(
-                        state,
+                    **_node_observability_update(
+                        NODE_AGENT1,
                         active_policy,
-                        agent_retry_node=NODE_AGENT1,
-                        agent_retry_record=_build_retry_record(
+                        elapsed_ms=_elapsed_ms(started, clock()),
+                        attempts=attempts,
+                        retry_record=_build_retry_record(
                             attempts=attempts,
                             retries=retries,
                             retry_reasons=retry_reasons,
                             backoff_durations_seconds=backoff_durations,
                             retry_stop_reason="deadline_exhausted_during_backoff",
                         ),
-                        budget_exhausted_at=NODE_AGENT1,
+                        budget_exhausted=True,
                     ),
                 }
 
@@ -477,19 +519,17 @@ def make_agent1_node(
         # content quality remains in Agent 1's output metadata.
         return {
             **deadline_fields,
-            "submission": submission,
+            **submission_fields,
             "agent1_status": AgentStatus.SUCCEEDED,
             "agent1_output": a1_output,
             "agent1_errors": [],
             "agent1_attempts": attempts,
-            "node_timings_ms": _updated_timings(
-                state, NODE_AGENT1, _elapsed_ms(started, clock())
-            ),
-            "execution_metadata": _updated_metadata(
-                state,
+            **_node_observability_update(
+                NODE_AGENT1,
                 active_policy,
-                agent_retry_node=NODE_AGENT1,
-                agent_retry_record=_build_retry_record(
+                elapsed_ms=_elapsed_ms(started, clock()),
+                attempts=attempts,
+                retry_record=_build_retry_record(
                     attempts=attempts,
                     retries=retries,
                     retry_reasons=retry_reasons,
@@ -517,8 +557,9 @@ def make_agent2_node(
         started = clock()
         submission = _resolve_submission(state)
         a1_output = state.get("agent1_output")
-        wf_started, deadline, initialized_now = _resolve_deadline(state, active_policy, started)
-        deadline_fields = _deadline_update(wf_started, deadline, initialized_now)
+        # Read-only deadline consumption: workflow_deadline_monotonic is initialized once
+        # before agent execution and must never be written concurrently by sibling nodes.
+        _, deadline, _ = _resolve_deadline(state, active_policy, started)
         node_timeout = effective_node_timeout(
             active_policy.agent2_timeout_seconds,
             deadline,
@@ -528,61 +569,74 @@ def make_agent2_node(
         if node_timeout is None:
             failed = _budget_exhausted_result(AgentName.AGENT2)
             return {
-                **deadline_fields,
                 "agent2_status": failed.status,
                 "agent2_output": None,
                 "agent2_errors": failed.errors,
                 "agent2_attempts": 0,
-                "node_timings_ms": _updated_timings(state, NODE_AGENT2, 0),
-                "execution_metadata": _updated_metadata(
-                    state,
+                **_node_observability_update(
+                    NODE_AGENT2,
                     active_policy,
-                    agent_retry_node=NODE_AGENT2,
-                    agent_retry_record=_build_retry_record(
+                    elapsed_ms=0,
+                    attempts=0,
+                    retry_record=_build_retry_record(
                         attempts=0,
                         retries=0,
                         retry_reasons=[],
                         backoff_durations_seconds=[],
                         retry_stop_reason="workflow_deadline_exhausted",
                     ),
-                    budget_exhausted_at=NODE_AGENT2,
+                    budget_exhausted=True,
                 ),
             }
 
         try:
-            if a1_output is None:
-                raise RuntimeError("Agent 1 output is required before running Agent 2.")
-            target_customer = SequentialAgentOrchestrator._target_customer(submission, a1_output)
+            shared_context = _resolve_shared_context(state, submission)
+            if a1_output is not None:
+                target_customer = SequentialAgentOrchestrator._target_customer(
+                    submission, a1_output
+                )
+                industry_hint = SequentialAgentOrchestrator._clamp_hint(
+                    a1_output.idea_brief.industry
+                )
+                business_model_hint = SequentialAgentOrchestrator._clamp_hint(
+                    a1_output.idea_brief.business_model
+                )
+                target_geography = submission.target_geography
+            else:
+                # Decoupled mode: construct MarketAnalysisRequest strictly from original
+                # submission and SharedInputContext without requiring Agent 1 output
+                # or fabricating missing customer, industry, or business-model hints.
+                target_customer = shared_context.target_customer
+                industry_hint = SequentialAgentOrchestrator._clamp_hint(
+                    shared_context.industry_hypothesis
+                )
+                business_model_hint = SequentialAgentOrchestrator._clamp_hint(
+                    shared_context.business_model_hypothesis
+                )
+                target_geography = shared_context.target_geography
             a2_request = MarketAnalysisRequest(
                 idea_id=submission.run_id,
                 idea=submission.idea,
-                target_geography=submission.target_geography,
+                target_geography=target_geography,
                 target_customer=target_customer,
-                industry_hint=SequentialAgentOrchestrator._clamp_hint(
-                    a1_output.idea_brief.industry
-                ),
-                business_model_hint=SequentialAgentOrchestrator._clamp_hint(
-                    a1_output.idea_brief.business_model
-                ),
+                industry_hint=industry_hint,
+                business_model_hint=business_model_hint,
             )
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             failed = _failed_result_for_exception(AgentName.AGENT2, exc)
             return {
-                **deadline_fields,
                 "agent2_status": failed.status,
                 "agent2_output": None,
                 "agent2_errors": failed.errors,
                 "agent2_attempts": 0,
-                "node_timings_ms": _updated_timings(
-                    state, NODE_AGENT2, _elapsed_ms(started, clock())
-                ),
-                "execution_metadata": _updated_metadata(
-                    state,
+                **_node_observability_update(
+                    NODE_AGENT2,
                     active_policy,
-                    agent_retry_node=NODE_AGENT2,
-                    agent_retry_record=_build_retry_record(
+                    elapsed_ms=_elapsed_ms(started, clock()),
+                    attempts=0,
+                    retry_record=_build_retry_record(
                         attempts=0,
                         retries=0,
                         retry_reasons=[],
@@ -608,26 +662,23 @@ def make_agent2_node(
                 if node_timeout is None:
                     failed = _budget_exhausted_result(AgentName.AGENT2)
                     return {
-                        **deadline_fields,
                         "agent2_status": failed.status,
                         "agent2_output": None,
                         "agent2_errors": failed.errors,
                         "agent2_attempts": attempts,
-                        "node_timings_ms": _updated_timings(
-                            state, NODE_AGENT2, _elapsed_ms(started, clock())
-                        ),
-                        "execution_metadata": _updated_metadata(
-                            state,
+                        **_node_observability_update(
+                            NODE_AGENT2,
                             active_policy,
-                            agent_retry_node=NODE_AGENT2,
-                            agent_retry_record=_build_retry_record(
+                            elapsed_ms=_elapsed_ms(started, clock()),
+                            attempts=attempts,
+                            retry_record=_build_retry_record(
                                 attempts=attempts,
                                 retries=retries,
                                 retry_reasons=retry_reasons,
                                 backoff_durations_seconds=backoff_durations,
                                 retry_stop_reason="deadline_exhausted_during_backoff",
                             ),
-                            budget_exhausted_at=NODE_AGENT2,
+                            budget_exhausted=True,
                         ),
                     }
                 retries += 1
@@ -674,19 +725,16 @@ def make_agent2_node(
             if not decision.should_retry:
                 failed = _failed_result_for_exception(AgentName.AGENT2, last_exc)
                 return {
-                    **deadline_fields,
                     "agent2_status": failed.status,
                     "agent2_output": None,
                     "agent2_errors": failed.errors,
                     "agent2_attempts": attempts,
-                    "node_timings_ms": _updated_timings(
-                        state, NODE_AGENT2, _elapsed_ms(started, clock())
-                    ),
-                    "execution_metadata": _updated_metadata(
-                        state,
+                    **_node_observability_update(
+                        NODE_AGENT2,
                         active_policy,
-                        agent_retry_node=NODE_AGENT2,
-                        agent_retry_record=_build_retry_record(
+                        elapsed_ms=_elapsed_ms(started, clock()),
+                        attempts=attempts,
+                        retry_record=_build_retry_record(
                             attempts=attempts,
                             retries=retries,
                             retry_reasons=retry_reasons,
@@ -708,44 +756,40 @@ def make_agent2_node(
             if not slept:
                 failed = _budget_exhausted_result(AgentName.AGENT2)
                 return {
-                    **deadline_fields,
                     "agent2_status": failed.status,
                     "agent2_output": None,
                     "agent2_errors": failed.errors,
                     "agent2_attempts": attempts,
-                    "node_timings_ms": _updated_timings(
-                        state, NODE_AGENT2, _elapsed_ms(started, clock())
-                    ),
-                    "execution_metadata": _updated_metadata(
-                        state,
+                    **_node_observability_update(
+                        NODE_AGENT2,
                         active_policy,
-                        agent_retry_node=NODE_AGENT2,
-                        agent_retry_record=_build_retry_record(
+                        elapsed_ms=_elapsed_ms(started, clock()),
+                        attempts=attempts,
+                        retry_record=_build_retry_record(
                             attempts=attempts,
                             retries=retries,
                             retry_reasons=retry_reasons,
                             backoff_durations_seconds=backoff_durations,
                             retry_stop_reason="deadline_exhausted_during_backoff",
                         ),
-                        budget_exhausted_at=NODE_AGENT2,
+                        budget_exhausted=True,
                     ),
                 }
 
         elapsed = _elapsed_ms(started, clock())
         if a2_output.status == MarketAnalysisStatus.FAILED:
             return {
-                **deadline_fields,
                 "resolved_target_customer": target_customer,
                 "agent2_status": AgentStatus.FAILED,
                 "agent2_output": a2_output,
                 "agent2_errors": [],
                 "agent2_attempts": attempts,
-                "node_timings_ms": _updated_timings(state, NODE_AGENT2, elapsed),
-                "execution_metadata": _updated_metadata(
-                    state,
+                **_node_observability_update(
+                    NODE_AGENT2,
                     active_policy,
-                    agent_retry_node=NODE_AGENT2,
-                    agent_retry_record=_build_retry_record(
+                    elapsed_ms=elapsed,
+                    attempts=attempts,
+                    retry_record=_build_retry_record(
                         attempts=attempts,
                         retries=retries,
                         retry_reasons=retry_reasons,
@@ -757,18 +801,17 @@ def make_agent2_node(
 
         # Partial market reports remain completed executions usable by Agent 3.
         return {
-            **deadline_fields,
             "resolved_target_customer": target_customer,
             "agent2_status": AgentStatus.SUCCEEDED,
             "agent2_output": a2_output,
             "agent2_errors": [],
             "agent2_attempts": attempts,
-            "node_timings_ms": _updated_timings(state, NODE_AGENT2, elapsed),
-            "execution_metadata": _updated_metadata(
-                state,
+            **_node_observability_update(
+                NODE_AGENT2,
                 active_policy,
-                agent_retry_node=NODE_AGENT2,
-                agent_retry_record=_build_retry_record(
+                elapsed_ms=elapsed,
+                attempts=attempts,
+                retry_record=_build_retry_record(
                     attempts=attempts,
                     retries=retries,
                     retry_reasons=retry_reasons,
@@ -798,8 +841,9 @@ def make_agent3_node(
         a1_output = state.get("agent1_output")
         a2_output = state.get("agent2_output")
         target_customer = state.get("resolved_target_customer")
-        wf_started, deadline, initialized_now = _resolve_deadline(state, active_policy, started)
-        deadline_fields = _deadline_update(wf_started, deadline, initialized_now)
+        # Read-only deadline consumption: workflow_deadline_monotonic is initialized once
+        # before agent execution and must never be written concurrently by sibling nodes.
+        _, deadline, _ = _resolve_deadline(state, active_policy, started)
         node_timeout = effective_node_timeout(
             active_policy.agent3_timeout_seconds,
             deadline,
@@ -809,58 +853,64 @@ def make_agent3_node(
         if node_timeout is None:
             failed = _budget_exhausted_result(AgentName.AGENT3)
             return {
-                **deadline_fields,
                 "agent3_status": failed.status,
                 "agent3_output": None,
                 "agent3_errors": failed.errors,
                 "agent3_attempts": 0,
                 "agent3_context_mode": "budget_exhausted",
-                "node_timings_ms": _updated_timings(state, NODE_AGENT3, 0),
-                "execution_metadata": _updated_metadata(
-                    state,
+                **_node_observability_update(
+                    NODE_AGENT3,
                     active_policy,
-                    agent_retry_node=NODE_AGENT3,
-                    agent_retry_record=_build_retry_record(
+                    elapsed_ms=0,
+                    attempts=0,
+                    retry_record=_build_retry_record(
                         attempts=0,
                         retries=0,
                         retry_reasons=[],
                         backoff_durations_seconds=[],
                         retry_stop_reason="workflow_deadline_exhausted",
                     ),
-                    budget_exhausted_at=NODE_AGENT3,
+                    budget_exhausted=True,
                 ),
             }
 
         context_mode: Agent3ContextMode = "pending"
+        context = None
+        effective_geography: str | None = None
+        effective_customer: str | None = None
         try:
-            if a1_output is None or a2_output is None:
-                raise RuntimeError("Upstream Agent 1 and Agent 2 outputs are required for Agent 3.")
-            context = SequentialAgentOrchestrator._build_agent3_context(
-                submission,
-                a1_output,
-                a2_output,
-                target_customer,
-            )
-            context_mode = "full"
+            shared_context = _resolve_shared_context(state, submission)
+            if a1_output is not None and a2_output is not None:
+                context = SequentialAgentOrchestrator._build_agent3_context(
+                    submission,
+                    a1_output,
+                    a2_output,
+                    target_customer,
+                )
+                context_mode = "full"
+            else:
+                # Decoupled mode: execute Agent 3 directly from original idea and shared
+                # normalized geography/customer without requiring upstream outputs or
+                # fabricating Agent 1/Agent 2 conclusions.
+                effective_geography = shared_context.target_geography
+                effective_customer = shared_context.target_customer
+                context_mode = "shared_context"
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             failed = _failed_result_for_exception(AgentName.AGENT3, exc)
             return {
-                **deadline_fields,
                 "agent3_status": failed.status,
                 "agent3_output": None,
                 "agent3_errors": failed.errors,
                 "agent3_attempts": 0,
                 "agent3_context_mode": context_mode,
-                "node_timings_ms": _updated_timings(
-                    state, NODE_AGENT3, _elapsed_ms(started, clock())
-                ),
-                "execution_metadata": _updated_metadata(
-                    state,
+                **_node_observability_update(
+                    NODE_AGENT3,
                     active_policy,
-                    agent_retry_node=NODE_AGENT3,
-                    agent_retry_record=_build_retry_record(
+                    elapsed_ms=_elapsed_ms(started, clock()),
+                    attempts=0,
+                    retry_record=_build_retry_record(
                         attempts=0,
                         retries=0,
                         retry_reasons=[],
@@ -886,27 +936,24 @@ def make_agent3_node(
                 if node_timeout is None:
                     failed = _budget_exhausted_result(AgentName.AGENT3)
                     return {
-                        **deadline_fields,
                         "agent3_status": failed.status,
                         "agent3_output": None,
                         "agent3_errors": failed.errors,
                         "agent3_attempts": attempts,
                         "agent3_context_mode": context_mode,
-                        "node_timings_ms": _updated_timings(
-                            state, NODE_AGENT3, _elapsed_ms(started, clock())
-                        ),
-                        "execution_metadata": _updated_metadata(
-                            state,
+                        **_node_observability_update(
+                            NODE_AGENT3,
                             active_policy,
-                            agent_retry_node=NODE_AGENT3,
-                            agent_retry_record=_build_retry_record(
+                            elapsed_ms=_elapsed_ms(started, clock()),
+                            attempts=attempts,
+                            retry_record=_build_retry_record(
                                 attempts=attempts,
                                 retries=retries,
                                 retry_reasons=retry_reasons,
                                 backoff_durations_seconds=backoff_durations,
                                 retry_stop_reason="deadline_exhausted_during_backoff",
                             ),
-                            budget_exhausted_at=NODE_AGENT3,
+                            budget_exhausted=True,
                         ),
                     }
                 retries += 1
@@ -916,7 +963,21 @@ def make_agent3_node(
                 # Awaiting directly inside asyncio.timeout guarantees the previous
                 # async attempt fully unwinds before any backoff or retry begins.
                 async with asyncio.timeout(node_timeout):
-                    a3_output = await agent3_agent.run(submission.idea, context=context)
+                    if context is not None:
+                        a3_output = await agent3_agent.run(submission.idea, context=context)
+                    else:
+                        run_kwargs: dict[str, object] = {}
+                        if _supports_kwarg_or_var_keyword(agent3_agent.run, "context"):
+                            run_kwargs["context"] = None
+                        if _supports_kwarg_or_var_keyword(
+                            agent3_agent.run, "target_geography"
+                        ):
+                            run_kwargs["target_geography"] = effective_geography
+                        if _supports_kwarg_or_var_keyword(
+                            agent3_agent.run, "target_customer"
+                        ):
+                            run_kwargs["target_customer"] = effective_customer
+                        a3_output = await agent3_agent.run(submission.idea, **run_kwargs)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
@@ -940,20 +1001,17 @@ def make_agent3_node(
             if not decision.should_retry:
                 failed = _failed_result_for_exception(AgentName.AGENT3, last_exc)
                 return {
-                    **deadline_fields,
                     "agent3_status": failed.status,
                     "agent3_output": None,
                     "agent3_errors": failed.errors,
                     "agent3_attempts": attempts,
                     "agent3_context_mode": context_mode,
-                    "node_timings_ms": _updated_timings(
-                        state, NODE_AGENT3, _elapsed_ms(started, clock())
-                    ),
-                    "execution_metadata": _updated_metadata(
-                        state,
+                    **_node_observability_update(
+                        NODE_AGENT3,
                         active_policy,
-                        agent_retry_node=NODE_AGENT3,
-                        agent_retry_record=_build_retry_record(
+                        elapsed_ms=_elapsed_ms(started, clock()),
+                        attempts=attempts,
+                        retry_record=_build_retry_record(
                             attempts=attempts,
                             retries=retries,
                             retry_reasons=retry_reasons,
@@ -975,27 +1033,24 @@ def make_agent3_node(
             if not slept:
                 failed = _budget_exhausted_result(AgentName.AGENT3)
                 return {
-                    **deadline_fields,
                     "agent3_status": failed.status,
                     "agent3_output": None,
                     "agent3_errors": failed.errors,
                     "agent3_attempts": attempts,
                     "agent3_context_mode": context_mode,
-                    "node_timings_ms": _updated_timings(
-                        state, NODE_AGENT3, _elapsed_ms(started, clock())
-                    ),
-                    "execution_metadata": _updated_metadata(
-                        state,
+                    **_node_observability_update(
+                        NODE_AGENT3,
                         active_policy,
-                        agent_retry_node=NODE_AGENT3,
-                        agent_retry_record=_build_retry_record(
+                        elapsed_ms=_elapsed_ms(started, clock()),
+                        attempts=attempts,
+                        retry_record=_build_retry_record(
                             attempts=attempts,
                             retries=retries,
                             retry_reasons=retry_reasons,
                             backoff_durations_seconds=backoff_durations,
                             retry_stop_reason="deadline_exhausted_during_backoff",
                         ),
-                        budget_exhausted_at=NODE_AGENT3,
+                        budget_exhausted=True,
                     ),
                 }
 
@@ -1021,20 +1076,17 @@ def make_agent3_node(
             else []
         )
         return {
-            **deadline_fields,
             "agent3_status": a3_status,
             "agent3_output": safe_a3_output,
             "agent3_errors": a3_errors,
             "agent3_attempts": attempts,
             "agent3_context_mode": context_mode,
-            "node_timings_ms": _updated_timings(
-                state, NODE_AGENT3, _elapsed_ms(started, clock())
-            ),
-            "execution_metadata": _updated_metadata(
-                state,
+            **_node_observability_update(
+                NODE_AGENT3,
                 active_policy,
-                agent_retry_node=NODE_AGENT3,
-                agent_retry_record=_build_retry_record(
+                elapsed_ms=_elapsed_ms(started, clock()),
+                attempts=attempts,
+                retry_record=_build_retry_record(
                     attempts=attempts,
                     retries=retries,
                     retry_reasons=retry_reasons,
@@ -1062,7 +1114,8 @@ def make_aggregate_node(*, clock: Clock = time.monotonic) -> GraphNode:
             errors=list(state.get("agent1_errors", [])),
         )
 
-        context_mode: Agent3ContextMode = state.get("agent3_context_mode", "pending")
+        agent2_was_skipped = False
+        agent3_was_skipped = False
         if agent1_result.status != AgentStatus.SUCCEEDED:
             agent2_result = SequentialAgentOrchestrator._skipped_result(
                 AgentName.AGENT2, AgentName.AGENT1
@@ -1070,7 +1123,8 @@ def make_aggregate_node(*, clock: Clock = time.monotonic) -> GraphNode:
             agent3_result = SequentialAgentOrchestrator._skipped_result(
                 AgentName.AGENT3, AgentName.AGENT1
             )
-            context_mode = "skipped"
+            agent2_was_skipped = True
+            agent3_was_skipped = True
         else:
             agent2_result = AgentResult(
                 status=state.get("agent2_status", AgentStatus.FAILED),
@@ -1081,7 +1135,7 @@ def make_aggregate_node(*, clock: Clock = time.monotonic) -> GraphNode:
                 agent3_result = SequentialAgentOrchestrator._skipped_result(
                     AgentName.AGENT3, AgentName.AGENT2
                 )
-                context_mode = "skipped"
+                agent3_was_skipped = True
             else:
                 agent3_result = AgentResult(
                     status=state.get("agent3_status", AgentStatus.FAILED),
@@ -1107,20 +1161,123 @@ def make_aggregate_node(*, clock: Clock = time.monotonic) -> GraphNode:
             agent3=agent3_result,
             overall_status=overall,
         )
-        return {
-            "agent2_status": agent2_result.status,
-            "agent2_errors": agent2_result.errors,
-            "agent3_status": agent3_result.status,
-            "agent3_errors": agent3_result.errors,
-            "agent3_context_mode": context_mode,
-            "node_timings_ms": _updated_timings(
-                state, NODE_AGGREGATE, _elapsed_ms(started, clock())
-            ),
+        result_update: OrchestrationGraphState = {
+            "node_timings_ms": {NODE_AGGREGATE: _elapsed_ms(started, clock())},
             "overall_status": response.overall_status,
             "response": response,
         }
+        if agent2_was_skipped:
+            result_update["agent2_status"] = agent2_result.status
+            result_update["agent2_errors"] = agent2_result.errors
+        if agent3_was_skipped:
+            result_update["agent3_status"] = agent3_result.status
+            result_update["agent3_errors"] = agent3_result.errors
+            result_update["agent3_context_mode"] = "skipped"
+        return result_update
 
     return _aggregate
 
 
 aggregate_node = make_aggregate_node()
+
+
+def _resolve_parallel_branch_result(
+    *,
+    agent: AgentName,
+    status: AgentStatus,
+    output: object,
+    errors: list,
+) -> AgentResult:
+    """Construct a typed AgentResult for an independent Phase 1 branch.
+
+    Never fabricates empty outputs for failed or incomplete branches and keeps
+    execution status distinct from evidence quality.
+    """
+    copied_errors = list(errors)
+    if status == AgentStatus.SUCCEEDED and output is None:
+        copied_errors.append(
+            SequentialAgentOrchestrator._safe_error(agent, "execution_failed")
+        )
+        return AgentResult(status=AgentStatus.FAILED, output=None, errors=copied_errors)
+    return AgentResult(status=status, output=output, errors=copied_errors)
+
+
+def make_research_join_node(*, clock: Clock = time.monotonic) -> GraphNode:
+    """Create the join-barrier node for parallel Phase 1 execution.
+
+    Reads all three independent research branches once they have completed,
+    resolves `OrchestrationStatus` without skipping sibling branches on failure,
+    and constructs the backward-compatible `OrchestrationResponse`.
+
+    Status matrix:
+    - All 3 branches SUCCEEDED -> `OrchestrationStatus.SUCCEEDED`
+    - 1 or 2 branches SUCCEEDED -> `OrchestrationStatus.PARTIAL`
+    - 0 branches SUCCEEDED -> `OrchestrationStatus.FAILED`
+    """
+
+    async def _research_join(state: OrchestrationGraphState) -> OrchestrationGraphState:
+        started = clock()
+        submission = _resolve_submission(state)
+
+        agent1_result = _resolve_parallel_branch_result(
+            agent=AgentName.AGENT1,
+            status=state.get("agent1_status", AgentStatus.FAILED),
+            output=state.get("agent1_output"),
+            errors=list(state.get("agent1_errors", [])),
+        )
+        agent2_result = _resolve_parallel_branch_result(
+            agent=AgentName.AGENT2,
+            status=state.get("agent2_status", AgentStatus.FAILED),
+            output=state.get("agent2_output"),
+            errors=list(state.get("agent2_errors", [])),
+        )
+        agent3_result = _resolve_parallel_branch_result(
+            agent=AgentName.AGENT3,
+            status=state.get("agent3_status", AgentStatus.FAILED),
+            output=state.get("agent3_output"),
+            errors=list(state.get("agent3_errors", [])),
+        )
+
+        succeeded_count = sum(
+            1
+            for result in (agent1_result, agent2_result, agent3_result)
+            if result.status == AgentStatus.SUCCEEDED
+        )
+        if succeeded_count == 3:
+            overall = OrchestrationStatus.SUCCEEDED
+        elif succeeded_count > 0:
+            overall = OrchestrationStatus.PARTIAL
+        else:
+            overall = OrchestrationStatus.FAILED
+
+        response = OrchestrationResponse(
+            run_id=submission.run_id,
+            submission=submission,
+            agent1=agent1_result,
+            agent2=agent2_result,
+            agent3=agent3_result,
+            overall_status=overall,
+        )
+        aggregated_bundle = aggregate_research_outputs(
+            shared_context=state.get("shared_context"),
+            agent1_status=agent1_result.status,
+            agent1_output=agent1_result.output,
+            agent1_errors=agent1_result.errors,
+            agent2_status=agent2_result.status,
+            agent2_output=agent2_result.output,
+            agent2_errors=agent2_result.errors,
+            agent3_status=agent3_result.status,
+            agent3_output=agent3_result.output,
+            agent3_errors=agent3_result.errors,
+        )
+        return {
+            "aggregated_research": aggregated_bundle,
+            "node_timings_ms": {NODE_RESEARCH_JOIN: _elapsed_ms(started, clock())},
+            "overall_status": response.overall_status,
+            "response": response,
+        }
+
+    return _research_join
+
+
+research_join_node = make_research_join_node()

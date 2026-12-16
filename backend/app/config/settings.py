@@ -24,7 +24,8 @@ class ApplicationConfig(BaseModel):
     tavily_api_key: SecretStr | None = None
     gemini_model: str | None = None
     gemini_timeout_seconds: float = Field(default=30, gt=0, le=120)
-    gemini_max_output_tokens: int = Field(default=2048, ge=256, le=4096)
+    gemini_max_output_tokens: int = Field(default=2048, ge=256, le=8192)
+    competitor_analysis_max_output_tokens: int = Field(default=8192, ge=1024, le=16384)
     tavily_timeout_seconds: float = Field(default=20, gt=0, le=120)
     tavily_max_retries: int = Field(default=1, ge=0, le=2)
     tavily_max_retry_delay_seconds: float = Field(default=10, ge=0, le=30)
@@ -73,6 +74,9 @@ def load_config(environ: dict[str, str] | None = None) -> ApplicationConfig:
             values.get("GEMINI_TIMEOUT_SECONDS", values.get("PROVIDER_TIMEOUT_SECONDS", "30"))
         ),
         gemini_max_output_tokens=int(values.get("GEMINI_MAX_OUTPUT_TOKENS", "2048")),
+        competitor_analysis_max_output_tokens=int(
+            values.get("COMPETITOR_ANALYSIS_MAX_OUTPUT_TOKENS", "8192")
+        ),
         tavily_timeout_seconds=float(values.get("TAVILY_TIMEOUT_SECONDS", "20")),
         tavily_max_retries=int(values.get("TAVILY_MAX_RETRIES", "1")),
         tavily_max_retry_delay_seconds=float(values.get("TAVILY_MAX_RETRY_DELAY_SECONDS", "10")),

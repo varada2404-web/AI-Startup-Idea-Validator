@@ -160,6 +160,10 @@ class GroqProvider:
             raise GroqUnavailableError(
                 "Unexpected error communicating with Groq API."
             ) from exc
+        finally:
+            close = getattr(client, "close", None)
+            if callable(close):
+                close()
 
         choices = getattr(completion, "choices", None)
         if not choices:

@@ -270,13 +270,18 @@ def test_orchestrator_closes_per_request_gemini_competitor_provider_only(
         # App-scoped search provider must remain open while app is running.
         assert shared_search_close_calls == 0
 
-        # Even when Agent 1 fails and Agent 3 is skipped, per-request LLM provider closes.
+        # Under parallel Phase 1, Agent 1 failure produces a PARTIAL response (Agents 2 & 3
+        # still execute independently), and the per-request LLM provider still closes cleanly.
         live_app.dependency_overrides[get_agent1_runner] = lambda: _FakeAgent1(
             RuntimeError("upstream failure")
         )
         failed_response = client.post("/api/v1/orchestrator/run", json=_request())
         assert failed_response.status_code == 200
-        assert failed_response.json()["overall_status"] == "failed"
+        failed_body = failed_response.json()
+        assert failed_body["agent1"]["status"] == "failed"
+        assert failed_body["agent2"]["status"] == "succeeded"
+        assert failed_body["agent3"]["status"] == "succeeded"
+        assert failed_body["overall_status"] == "partial"
         assert len(closed_llm_providers) == 2
         assert closed_llm_providers[1].closed is True
         assert shared_search_close_calls == 0

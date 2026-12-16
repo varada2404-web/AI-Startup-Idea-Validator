@@ -558,12 +558,12 @@ async def test_clamps_long_hints_and_handles_malformed_hints_in_graph():
     assert not agent3.calls
 
 
-def test_production_endpoint_remains_wired_to_sequential_orchestrator():
+def test_production_endpoint_wired_to_hybrid_langgraph_orchestrator():
     import inspect
 
     from app.main import get_sequential_agent_orchestrator, run_sequential_orchestration
 
     source = inspect.getsource(get_sequential_agent_orchestrator)
-    assert "SequentialAgentOrchestrator(" in source
-    assert "LangGraphAgentOrchestrator" not in source
-    assert "SequentialAgentOrchestrator" in inspect.getsource(run_sequential_orchestration)
+    assert "LangGraphAgentOrchestrator(" in source
+    assert "policy_for_config(" in source
+    assert "LangGraphAgentOrchestrator" in inspect.getsource(run_sequential_orchestration)

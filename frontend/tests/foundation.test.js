@@ -29,12 +29,41 @@ test("health status distinguishes demo and live research from unknown combinatio
   assert.equal(healthModeLabel({ status: "ok" }), "API MODE UNKNOWN");
 });
 
-test("landing page labels the three-agent sequential workflow without coming-soon claims", async () => {
+test("landing page presents a single primary validation action with zero internal agent terminology or Run ID", async () => {
   const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
+  const css = await readFile(new URL("../css/styles.css", import.meta.url), "utf8");
   const summaryRenderer = await readFile(new URL("../js/render_market.js", import.meta.url), "utf8");
-  assert.match(html, /3-AGENT WORKFLOW/);
-  assert.match(html, /Run complete 3-agent workflow/);
-  assert.match(html, /Agent 1 → Agent 2 → Agent 3/);
-  assert.doesNotMatch(html, /2 ACTIVE AGENTS|Coming soon|ALSO PLANNED/i);
-  assert.doesNotMatch(summaryRenderer, /Coming Soon/i);
+
+  // Single primary workflow CTA inside #idea-form
+  const formMatch = html.match(/<form id="idea-form"[\s\S]*?<\/form>/);
+  assert.ok(formMatch, "expected #idea-form in index.html");
+  const formButtons = [...formMatch[0].matchAll(/<button\b[^>]*>([\s\S]*?)<\/button>/g)];
+  assert.equal(formButtons.length, 1, "validation form must have exactly one primary action button");
+  assert.match(formButtons[0][1], /Generate Validation Report/);
+
+  // Strip HTML comments and hidden legacy compatibility anchor before checking visible customer copy
+  const visibleHtml = html
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<div id="agent2-results"[\s\S]*?<\/div>/g, "");
+
+  assert.match(visibleHtml, /Idea Research/);
+  assert.match(visibleHtml, /Market Opportunity/);
+  assert.match(visibleHtml, /Competitive Landscape/);
+  assert.match(visibleHtml, /Understanding your idea/);
+  assert.match(visibleHtml, /Researching the market/);
+  assert.match(visibleHtml, /Evaluating competitors/);
+  assert.match(visibleHtml, /Preparing your validation report/);
+  assert.doesNotMatch(visibleHtml, /Agent 1|Agent 2|Agent 3|3-AGENT WORKFLOW|Sequential research workflow|Run ID|LangGraph|Coming soon|ALSO PLANNED/i);
+  const summaryCode = summaryRenderer
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/\/\/[^\n]*/g, "");
+  assert.doesNotMatch(summaryCode, /Coming Soon|3-agent workflow|Agent 1|Agent 2|Agent 3/i);
+
+  // Responsive & accessibility CSS checks
+  assert.match(css, /@media \(max-width: 1024px\)/);
+  assert.match(css, /@media \(max-width: 720px\)/);
+  assert.match(css, /prefers-reduced-motion/);
+  assert.match(css, /:focus-visible/);
+  assert.match(html, /class="skip-link"/);
+  assert.match(html, /aria-live="polite"/);
 });

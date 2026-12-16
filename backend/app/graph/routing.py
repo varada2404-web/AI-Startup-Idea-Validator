@@ -11,6 +11,7 @@ NODE_AGENT1 = "agent1"
 NODE_AGENT2 = "agent2"
 NODE_AGENT3 = "agent3"
 NODE_AGGREGATE = "aggregate"
+NODE_RESEARCH_JOIN = "research_join"
 
 
 def route_after_agent1(

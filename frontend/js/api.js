@@ -1,7 +1,8 @@
 /**
- * API service layer for PitchCheck Agent 1 and Agent 2 backend endpoints.
+ * API service layer for PitchCheck backend endpoints.
  * Communicates with:
  *   - GET  /api/v1/health
+ *   - POST /api/v1/orchestrator/run
  *   - POST /api/v1/agent1/run
  *   - POST /api/v1/agent2/market-analysis
  */
@@ -15,18 +16,28 @@ import {
 } from "./config.js";
 
 export class ApiError extends Error {
-  constructor(message, { status = 0, code = "api_error", details = null } = {}) {
+  constructor(
+    message,
+    { status = 0, code = "api_error", stage = null, details = null } = {},
+  ) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
+    this.stage = stage;
     this.details = details;
   }
 }
 
 export function healthModeLabel(health) {
-  if (health?.mode === "DEMO" && health?.live_research === false) return "DEMO MODE";
-  if (health?.mode === "LIVE" && health?.live_research === true) return "LIVE RESEARCH";
+  if (health?.mode === "DEMO" && health?.live_research === false) {
+    if (health.live_providers_enabled === true) return "API MODE UNKNOWN";
+    return "DEMO MODE";
+  }
+  if (health?.mode === "LIVE" && health?.live_research === true) {
+    if (health.live_providers_enabled === false) return "API MODE UNKNOWN";
+    return "LIVE RESEARCH";
+  }
   return "API MODE UNKNOWN";
 }
 
@@ -46,7 +57,7 @@ export class RequestTimeoutError extends Error {
   }
 }
 
-function extractApiError(body, status) {
+export function extractApiError(body, status) {
   const detail = body?.detail ?? body?.error;
 
   // FastAPI 422 validation error list
@@ -66,20 +77,34 @@ function extractApiError(body, status) {
     });
   }
 
-  // Structured backend HTTPException detail object
+  // Structured backend HTTPException detail or error envelope object
   if (detail && typeof detail === "object") {
-    return new ApiError(
-      detail.message || `Request failed with HTTP ${status}.`,
-      {
-        status,
-        code: detail.error || detail.code || "server_error",
-        details: detail,
-      },
-    );
+    const code = detail.error || detail.code || (status === 429 ? "live_run_limit" : "server_error");
+    const stage = typeof detail.stage === "string" && detail.stage.trim() ? detail.stage.trim() : null;
+    const defaultMsg =
+      status === 429 || code === "live_run_limit"
+        ? "Too many live validation runs are already in progress. Please wait a moment and retry."
+        : `Request failed with HTTP ${status}.`;
+    return new ApiError(detail.message || defaultMsg, {
+      status,
+      code,
+      stage,
+      details: detail,
+    });
   }
 
   if (typeof detail === "string" && detail.trim()) {
-    return new ApiError(detail.trim(), { status, code: "http_error" });
+    return new ApiError(detail.trim(), {
+      status,
+      code: status === 429 ? "live_run_limit" : "http_error",
+    });
+  }
+
+  if (status === 429) {
+    return new ApiError(
+      "Too many live validation runs are already in progress. Please wait a moment and retry.",
+      { status, code: "live_run_limit" },
+    );
   }
 
   if (status >= 500) {
@@ -97,7 +122,14 @@ function extractApiError(body, status) {
 
 async function fetchJson(
   url,
-  { method = "GET", body = null, signal = null, timeoutMs = 15_000, timeoutMessage = null } = {},
+  {
+    method = "GET",
+    body = null,
+    signal = null,
+    timeoutMs = 15_000,
+    timeoutMessage = null,
+    fetchImpl = globalThis.fetch,
+  } = {},
 ) {
   if (!url) {
     throw new ApiError(
@@ -116,7 +148,7 @@ async function fetchJson(
     signal.addEventListener("abort", onExternalAbort, { once: true });
   }
 
-  const timerId = window.setTimeout(() => {
+  const timerId = globalThis.setTimeout(() => {
     timedOut = true;
     controller.abort();
   }, timeoutMs);
@@ -133,7 +165,7 @@ async function fetchJson(
       fetchOptions.body = JSON.stringify(body);
     }
 
-    const response = await fetch(url, fetchOptions);
+    const response = await fetchImpl(url, fetchOptions);
     const parsed = await response.json().catch(() => null);
 
     if (!response.ok) {
@@ -159,32 +191,54 @@ async function fetchJson(
     }
     throw error;
   } finally {
-    window.clearTimeout(timerId);
+    globalThis.clearTimeout(timerId);
     if (signal) signal.removeEventListener("abort", onExternalAbort);
   }
 }
 
-export async function checkHealth() {
-  return fetchJson(ENDPOINTS.health, { method: "GET", timeoutMs: 8_000 });
+export async function checkHealth({
+  url = ENDPOINTS.health,
+  timeoutMs = 8_000,
+  fetchImpl = globalThis.fetch,
+} = {}) {
+  return fetchJson(url, { method: "GET", timeoutMs, fetchImpl });
 }
 
-export async function runAgent1({ idea, target_geography }, { signal = null } = {}) {
-  return fetchJson(ENDPOINTS.agent1Run, {
+export async function runAgent1(
+  { idea, target_geography },
+  {
+    signal = null,
+    url = ENDPOINTS.agent1Run,
+    timeoutMs = REQUEST_TIMEOUT_MS,
+    fetchImpl = globalThis.fetch,
+  } = {},
+) {
+  return fetchJson(url, {
     method: "POST",
     body: { idea, target_geography },
     signal,
-    timeoutMs: REQUEST_TIMEOUT_MS,
+    timeoutMs,
+    fetchImpl,
     timeoutMessage:
       "The Agent 1 research run exceeded the client timeout. External providers may be slow—please retry.",
   });
 }
 
-export async function runAgent2(payload, { signal = null } = {}) {
-  return fetchJson(ENDPOINTS.agent2MarketAnalysis, {
+export async function runAgent2(
+  payload,
+  {
+    signal = null,
+    url = ENDPOINTS.agent2MarketAnalysis,
+    timeoutMs = AGENT2_TIMEOUT_MS,
+    fetchImpl = globalThis.fetch,
+  } = {},
+) {
+  return fetchJson(url, {
     method: "POST",
     body: payload,
     signal,
-    timeoutMs: AGENT2_TIMEOUT_MS,
+    timeoutMs,
+    fetchImpl,
     timeoutMessage:
       "The Agent 2 market analysis run exceeded the client timeout. External search or LLM providers may be slow—please retry.",
   });
@@ -192,18 +246,24 @@ export async function runAgent2(payload, { signal = null } = {}) {
 
 export async function runOrchestrator(
   { run_id, idea, target_geography, target_customer },
-  { signal = null } = {},
+  {
+    signal = null,
+    url = ENDPOINTS.orchestratorRun,
+    timeoutMs = ORCHESTRATOR_TIMEOUT_MS,
+    fetchImpl = globalThis.fetch,
+  } = {},
 ) {
   const body = { idea, target_geography };
   if (run_id) body.run_id = run_id;
   if (typeof target_customer === "string" && target_customer.trim()) {
     body.target_customer = target_customer.trim();
   }
-  const response = await fetchJson(ENDPOINTS.orchestratorRun, {
+  const response = await fetchJson(url, {
     method: "POST",
     body,
     signal,
-    timeoutMs: ORCHESTRATOR_TIMEOUT_MS,
+    timeoutMs,
+    fetchImpl,
     timeoutMessage:
       "The complete research workflow is taking longer than expected. The server may still be working; check the connection and try again later.",
   });

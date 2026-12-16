@@ -92,7 +92,7 @@ function renderReport(output, { executionStatus = "succeeded", agentOutput = out
   });
   const root = nodes.get("#orchestration-results");
   const agent2 = findAll(root, (node) => node.className === "orchestration-agent-result")
-    .find((section) => section.textContent.includes("Agent 2"));
+    .find((section) => section.textContent.includes("Market Opportunity"));
   return { root, agent2, nodes: Object.fromEntries(nodes) };
 }
 
@@ -118,11 +118,11 @@ test("missing estimates remain unavailable and never render as zero", () => {
 });
 
 test("resolves estimate and intelligence source IDs to evidence cards", () => {
-  const { agent2 } = renderReport(completeReport());
+  const { root, agent2 } = renderReport(completeReport());
   const sourceLinks = findAll(agent2, (node) => node.tagName === "a" && node.className === "source-ref-chip");
   assert.ok(sourceLinks.length > 0);
   assert.ok(sourceLinks.every((link) => link.href === "#orchestration-agent2-source-SRC001"));
-  assert.ok(findAll(agent2, (node) => node.id === "orchestration-agent2-source-SRC001").length === 1);
+  assert.ok(findAll(root, (node) => node.id === "orchestration-agent2-source-SRC001").length === 1);
 
   const report = completeReport();
   report.market_size.tam.source_ids = ["SRC404"];
@@ -143,7 +143,7 @@ test("renders growth metrics, trends, source discrepancies and unavailable growt
   assert.match(text, /No sourced CAGR was available/);
   assert.match(text, /Cloud adoption/);
   assert.match(text, /Forecast sources report differing CAGR ranges/);
-  assert.match(text, /Market analysis reportPartial/);
+  assert.match(text, /Market analysis statusPartial/);
   assert.match(text, /No sourced CAGR was available/);
 });
 
@@ -160,17 +160,17 @@ test("keeps report execution status separate from market report status and limit
   report.status = "partial";
   report.execution_metadata.search_degraded = true;
   const { agent2 } = renderReport(report, { executionStatus: "succeeded" });
-  assert.match(agent2.textContent, /Agent 2Succeeded/);
-  assert.match(agent2.textContent, /Market analysis reportPartial/);
-  assert.match(agent2.textContent, /Degraded processing: web search/);
+  assert.match(agent2.textContent, /Market Opportunity.*Completed/);
+  assert.match(agent2.textContent, /Market analysis statusPartial/);
+  assert.match(agent2.textContent, /Limited research coverage: web search/);
   assert.match(agent2.textContent, /Market estimates vary by source definition/);
 
   const failed = renderReport(null, { executionStatus: "failed", agentOutput: null }).agent2;
-  assert.match(failed.textContent, /Agent 2Failed/);
-  assert.match(failed.textContent, /This agent did not return an output/);
+  assert.match(failed.textContent, /Market Opportunity.*Unavailable/);
+  assert.match(failed.textContent, /This section could not be generated for this run/);
 
   const missing = renderReport(null, { executionStatus: "succeeded", agentOutput: null }).agent2;
-  assert.match(missing.textContent, /execution succeeded, but no market-analysis report was returned/);
+  assert.match(missing.textContent, /Market analysis finished, but no market report was returned/);
 });
 
 test("missing optional sections render safely and external evidence links are protected", () => {
@@ -181,10 +181,10 @@ test("missing optional sections render safely and external evidence links are pr
   report.industry_opportunities = undefined;
   report.geographic_opportunities = undefined;
   report.market_size.sam.source_ids = ["MISSING"];
-  const { agent2 } = renderReport(report);
+  const { root, agent2 } = renderReport(report);
   assert.match(agent2.textContent, /MISSING · unresolved/);
   assert.doesNotMatch(agent2.textContent, /undefined|null/);
-  const external = findAll(agent2, (node) => node.tagName === "a" && node.target === "_blank");
+  const external = findAll(root, (node) => node.tagName === "a" && node.target === "_blank");
   assert.ok(external.length > 0);
   assert.ok(external.every((link) => link.rel === "noopener noreferrer"));
 });

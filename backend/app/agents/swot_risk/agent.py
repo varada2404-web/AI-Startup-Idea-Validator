@@ -101,8 +101,10 @@ class SWOTRiskAgent:
                         round_number=1,
                     )
                     raw_results.extend(results)
-                except Exception as exc:  # noqa: BLE001
-                    errors.append(f"Search failed for '{query_str}': {exc}")
+                except Exception:  # noqa: BLE001
+                    errors.append(
+                        f"Search failed for '{query_str}': search provider request failed."
+                    )
 
         strengths = _extract_strengths(idea, competitor_report, market_report, raw_results)
         weaknesses = _extract_weaknesses(competitor_report, raw_results)
