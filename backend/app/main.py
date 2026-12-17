@@ -168,10 +168,9 @@ def _apply_llm_metadata_headers(
 def _app_provider_init_lock(request: Request) -> threading.Lock:
     """Return an app-scoped lock protecting lazy LIVE provider wrapper initialization."""
     lock = getattr(request.app.state, "_provider_init_lock", None)
-    if isinstance(lock, threading.Lock):
-        return lock
-    lock = threading.Lock()
-    request.app.state._provider_init_lock = lock
+    if lock is None:
+        lock = threading.Lock()
+        request.app.state._provider_init_lock = lock
     return lock
 
 
