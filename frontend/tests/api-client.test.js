@@ -9,6 +9,7 @@ import {
   extractApiError,
   healthModeLabel,
   runOrchestrator,
+  runTwoPhaseEvaluation,
 } from "../js/api.js";
 
 function jsonResponse(body, { status = 200 } = {}) {
@@ -158,6 +159,39 @@ test("runOrchestrator sends trimmed payload and validates aggregate response con
       ),
     (err) => err instanceof ApiError && err.code === "invalid_orchestration_response",
   );
+});
+
+test("runTwoPhaseEvaluation sends only the v2 request fields and preserves the full report", async () => {
+  const report = Object.fromEntries([
+    "metadata", "executive_summary", "idea_research", "market_assessment",
+    "competitive_assessment", "swot_risk_assessment", "mvp_recommendation",
+    "gtm_strategy", "cross_agent_consistency", "evidence_and_confidence",
+    "execution_and_limitations",
+  ].map((key) => [key, {}]));
+  report.metadata.overall_workflow_status = "partial";
+  let captured;
+  const result = await runTwoPhaseEvaluation({
+    run_id: "run-123",
+    idea: "An inventory platform for independent neighborhood retailers.",
+    target_geography: "India",
+    target_customer: "Small retailers",
+    ignored_field: "must not be sent",
+  }, {
+    url: "https://api.example.test/api/v2/evaluations",
+    fetchImpl: async (url, options) => {
+      captured = { url, options, body: JSON.parse(options.body) };
+      return jsonResponse(report);
+    },
+  });
+  assert.equal(captured.url, "https://api.example.test/api/v2/evaluations");
+  assert.deepEqual(captured.body, {
+    run_id: "run-123",
+    idea: "An inventory platform for independent neighborhood retailers.",
+    target_geography: "India",
+    target_customer: "Small retailers",
+  });
+  assert.equal(result, report);
+  assert.equal(result.metadata.overall_workflow_status, "partial");
 });
 
 test("fetch layer distinguishes invalid JSON, NetworkError, timeout, and user cancellation", async () => {

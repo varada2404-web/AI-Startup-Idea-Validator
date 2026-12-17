@@ -29,35 +29,33 @@ test("health status distinguishes demo and live research from unknown combinatio
   assert.equal(healthModeLabel({ status: "ok" }), "API MODE UNKNOWN");
 });
 
-test("landing page presents a single primary validation action with zero internal agent terminology or Run ID", async () => {
+test("landing page presents the two-phase six-agent evaluation workflow", async () => {
   const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
   const css = await readFile(new URL("../css/styles.css", import.meta.url), "utf8");
+  const agentConfig = await readFile(new URL("../js/config.js", import.meta.url), "utf8");
   const summaryRenderer = await readFile(new URL("../js/render_market.js", import.meta.url), "utf8");
 
-  // Single primary workflow CTA inside #idea-form
+  // One submission action; cancellation is separate and hidden until a request runs.
   const formMatch = html.match(/<form id="idea-form"[\s\S]*?<\/form>/);
   assert.ok(formMatch, "expected #idea-form in index.html");
   const formButtons = [...formMatch[0].matchAll(/<button\b[^>]*>([\s\S]*?)<\/button>/g)];
-  assert.equal(formButtons.length, 1, "validation form must have exactly one primary action button");
-  assert.match(formButtons[0][1], /Generate Validation Report/);
+  assert.equal(formButtons.filter(([markup]) => /class="primary-button"/.test(markup)).length, 1, "form has one primary action");
+  assert.match(formButtons.find(([markup]) => /class="primary-button"/.test(markup))[1], /Run full evaluation/);
+  assert.match(formMatch[0], /id="retry-evaluation-button"[^>]*hidden/);
+  assert.match(formMatch[0], /id="cancel-evaluation-button"[^>]*hidden/);
+  assert.match(formMatch[0], /\/api\/v2\/evaluations/);
 
-  // Strip HTML comments and hidden legacy compatibility anchor before checking visible customer copy
-  const visibleHtml = html
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .replace(/<div id="agent2-results"[\s\S]*?<\/div>/g, "");
-
-  assert.match(visibleHtml, /Idea Research/);
-  assert.match(visibleHtml, /Market Opportunity/);
-  assert.match(visibleHtml, /Competitive Landscape/);
-  assert.match(visibleHtml, /Understanding your idea/);
-  assert.match(visibleHtml, /Researching the market/);
-  assert.match(visibleHtml, /Evaluating competitors/);
-  assert.match(visibleHtml, /Preparing your validation report/);
-  assert.doesNotMatch(visibleHtml, /Agent 1|Agent 2|Agent 3|3-AGENT WORKFLOW|Sequential research workflow|Run ID|LangGraph|Coming soon|ALSO PLANNED/i);
+  const visibleHtml = html.replace(/<!--[\s\S]*?-->/g, "");
+  for (const label of ["Startup Idea Research", "Market Analysis", "Competitor Analysis", "SWOT & Risk Analysis", "MVP Recommendations", "Go-to-Market Strategy"]) {
+    assert.match(agentConfig, new RegExp(label.replaceAll("&", "&")));
+  }
+  assert.match(visibleHtml, /Parallel/);
+  assert.match(visibleHtml, /POST \/api\/v2\/evaluations/);
+  assert.doesNotMatch(visibleHtml, /Coming soon|Coming Soon|2 ACTIVE AGENTS/i);
   const summaryCode = summaryRenderer
     .replace(/\/\*[\s\S]*?\*\//g, "")
     .replace(/\/\/[^\n]*/g, "");
-  assert.doesNotMatch(summaryCode, /Coming Soon|3-agent workflow|Agent 1|Agent 2|Agent 3/i);
+  assert.doesNotMatch(summaryCode, /Coming Soon|3-agent workflow/i);
 
   // Responsive & accessibility CSS checks
   assert.match(css, /@media \(max-width: 1024px\)/);
@@ -66,4 +64,8 @@ test("landing page presents a single primary validation action with zero interna
   assert.match(css, /:focus-visible/);
   assert.match(html, /class="skip-link"/);
   assert.match(html, /aria-live="polite"/);
+  assert.match(html, /maxlength="4000"/);
+  assert.match(html, /maxlength="120"/);
+  assert.match(html, /maxlength="300"/);
+  assert.match(html, /src="\/js\/bootstrap.js"/);
 });

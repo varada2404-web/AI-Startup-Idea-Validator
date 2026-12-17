@@ -2,6 +2,7 @@
  * API service layer for PitchCheck backend endpoints.
  * Communicates with:
  *   - GET  /api/v1/health
+ *   - POST /api/v2/evaluations
  *   - POST /api/v1/orchestrator/run
  *   - POST /api/v1/agent1/run
  *   - POST /api/v1/agent2/market-analysis
@@ -11,6 +12,7 @@ import {
   AGENT2_TIMEOUT_MS,
   API_CONFIGURATION_ERROR,
   ENDPOINTS,
+  EVALUATION_TIMEOUT_MS,
   ORCHESTRATOR_TIMEOUT_MS,
   REQUEST_TIMEOUT_MS,
 } from "./config.js";
@@ -286,5 +288,58 @@ export async function runOrchestrator(
   }
   // Return the original aggregate object intact; UI state keeps every typed output,
   // status and safe error exactly as supplied by the API.
+  return response;
+}
+
+const REQUIRED_EVALUATION_SECTIONS = Object.freeze([
+  "metadata",
+  "executive_summary",
+  "idea_research",
+  "market_assessment",
+  "competitive_assessment",
+  "swot_risk_assessment",
+  "mvp_recommendation",
+  "gtm_strategy",
+  "cross_agent_consistency",
+  "evidence_and_confidence",
+  "execution_and_limitations",
+]);
+
+export async function runTwoPhaseEvaluation(
+  { run_id, idea, target_geography, target_customer },
+  {
+    signal = null,
+    url = ENDPOINTS.evaluations,
+    timeoutMs = EVALUATION_TIMEOUT_MS,
+    fetchImpl = globalThis.fetch,
+  } = {},
+) {
+  const body = { idea, target_geography };
+  if (typeof run_id === "string" && run_id.trim()) body.run_id = run_id.trim();
+  if (typeof target_customer === "string" && target_customer.trim()) {
+    body.target_customer = target_customer.trim();
+  }
+
+  const response = await fetchJson(url, {
+    method: "POST",
+    body,
+    signal,
+    timeoutMs,
+    fetchImpl,
+    timeoutMessage:
+      "The two-phase six-agent evaluation exceeded the client timeout. External research providers or LLM synthesis may still be running—please try again.",
+  });
+
+  if (
+    !response ||
+    typeof response !== "object" ||
+    REQUIRED_EVALUATION_SECTIONS.some((key) => !response[key] || typeof response[key] !== "object") ||
+    typeof response.metadata.overall_workflow_status !== "string"
+  ) {
+    throw new ApiError("The server returned an incomplete FinalEvaluationResponse payload.", {
+      code: "invalid_evaluation_response",
+    });
+  }
+
   return response;
 }

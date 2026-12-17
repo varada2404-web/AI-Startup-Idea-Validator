@@ -8,7 +8,7 @@ import {
   MAX_TARGET_CUSTOMER_LENGTH, MIN_GEOGRAPHY_LENGTH, MIN_IDEA_LENGTH,
 } from "./config.js";
 
-const AGENT_STATUSES = new Set(["idle", "waiting", "running", "succeeded", "failed", "skipped"]);
+const AGENT_STATUSES = new Set(["idle", "waiting", "running", "succeeded", "failed", "skipped", "partial", "insufficient_evidence", "completed"]);
 
 function characterLength(value) {
   return Array.from(value).length;
@@ -82,6 +82,32 @@ export function createValidationState() {
       agent1: { status: "idle", output: null, errors: [] },
       agent2: { status: "idle", output: null, errors: [] },
       agent3: { status: "idle", output: null, errors: [] },
+    },
+    evaluation: {
+      requestSequence: 0,
+      isRunning: false,
+      status: "not_started", // not_started | running | succeeded | partial | insufficient_evidence | failed | cancelled
+      phase1Status: "waiting",
+      phase2Status: "waiting",
+      completeness: null,
+      composerStatus: "waiting",
+      startedAtMs: null,
+      elapsedSeconds: 0,
+      cancelled: false,
+      cancelMessage: null,
+      error: null,
+      preservedNotice: null,
+      controller: null,
+      response: null,
+      lastSuccessfulResponse: null,
+      agents: {
+        agent1: "waiting",
+        agent2: "waiting",
+        agent3: "waiting",
+        swot_risk: "waiting",
+        mvp_recommendation: "waiting",
+        gtm_strategy: "waiting",
+      },
     },
   };
 }
@@ -302,6 +328,162 @@ export function hasAnyResults(state) {
     state.orchestration.response !== null ||
     state.orchestration.isRunning ||
     state.orchestration.cancelled ||
-    state.orchestration.error !== null
+    state.orchestration.error !== null ||
+    state.evaluation.response !== null ||
+    state.evaluation.isRunning ||
+    state.evaluation.cancelled ||
+    state.evaluation.error !== null
   );
+}
+
+const VALID_WORKFLOW_STATUSES = new Set([
+  "not_started",
+  "running",
+  "succeeded",
+  "partial",
+  "insufficient_evidence",
+  "failed",
+  "cancelled",
+]);
+
+function normalizeWorkflowStatus(value, fallback = "waiting") {
+  if (VALID_WORKFLOW_STATUSES.has(value) || AGENT_STATUSES.has(value)) return value;
+  return fallback;
+}
+
+export function startEvaluationSubmission(state, { idea, target_geography, target_customer = "" }) {
+  const submission = {
+    ideaId: generateIdeaId(),
+    idea: idea.trim(),
+    targetGeography: target_geography.trim(),
+    targetCustomer: clampText(target_customer, MAX_TARGET_CUSTOMER_LENGTH),
+  };
+  state.submission = submission;
+
+  const evalState = state.evaluation;
+  evalState.requestSequence += 1;
+  evalState.isRunning = true;
+  evalState.status = "running";
+  evalState.phase1Status = "running";
+  evalState.phase2Status = "waiting";
+  evalState.completeness = null;
+  evalState.composerStatus = "waiting";
+  evalState.startedAtMs = Date.now();
+  evalState.elapsedSeconds = 0;
+  evalState.cancelled = false;
+  evalState.cancelMessage = null;
+  evalState.error = null;
+  evalState.preservedNotice = null;
+  evalState.controller = new AbortController();
+  evalState.agents = {
+    agent1: "running",
+    agent2: "running",
+    agent3: "running",
+    swot_risk: "waiting",
+    mvp_recommendation: "waiting",
+    gtm_strategy: "waiting",
+  };
+  return { sequence: evalState.requestSequence, submission };
+}
+
+export function buildEvaluationPayload(state) {
+  if (!state.submission) return null;
+  const payload = {
+    run_id: state.submission.ideaId,
+    idea: state.submission.idea,
+    target_geography: state.submission.targetGeography,
+  };
+  if (state.submission.targetCustomer) {
+    payload.target_customer = state.submission.targetCustomer;
+  }
+  return payload;
+}
+
+export function applyEvaluationSuccess(state, response, requestSequence) {
+  const evalState = state.evaluation;
+  if (requestSequence !== evalState.requestSequence) return false;
+
+  const meta = response.metadata || {};
+  evalState.isRunning = false;
+  evalState.controller = null;
+  evalState.cancelled = false;
+  evalState.cancelMessage = null;
+  evalState.error = null;
+  evalState.preservedNotice = null;
+  evalState.response = response;
+  evalState.lastSuccessfulResponse = response;
+  evalState.status = normalizeWorkflowStatus(meta.overall_workflow_status, "failed");
+  evalState.phase1Status = normalizeWorkflowStatus(meta.phase1_status, "waiting");
+  evalState.phase2Status = normalizeWorkflowStatus(meta.phase2_status, "waiting");
+  evalState.completeness = meta.completeness || null;
+  evalState.composerStatus = normalizeWorkflowStatus(meta.composer_status, "failed");
+  evalState.agents = {
+    agent1: normalizeAgentStatus(response.idea_research?.execution_status, "waiting"),
+    agent2: normalizeAgentStatus(response.market_assessment?.execution_status, "waiting"),
+    agent3: normalizeAgentStatus(response.competitive_assessment?.execution_status, "waiting"),
+    swot_risk: normalizeAgentStatus(response.swot_risk_assessment?.execution_status, "waiting"),
+    mvp_recommendation: normalizeAgentStatus(response.mvp_recommendation?.execution_status, "waiting"),
+    gtm_strategy: normalizeAgentStatus(response.gtm_strategy?.execution_status, "waiting"),
+  };
+  return true;
+}
+
+export function applyEvaluationCancellation(state, requestSequence, message) {
+  const evalState = state.evaluation;
+  if (requestSequence !== evalState.requestSequence) return false;
+
+  evalState.isRunning = false;
+  evalState.controller = null;
+  evalState.cancelled = true;
+  evalState.cancelMessage = message;
+  evalState.error = null;
+  evalState.status = "cancelled";
+  evalState.phase1Status = "cancelled";
+  evalState.phase2Status = "cancelled";
+  evalState.composerStatus = "cancelled";
+
+  if (evalState.lastSuccessfulResponse) {
+    evalState.response = evalState.lastSuccessfulResponse;
+    const prevRunId = evalState.lastSuccessfulResponse.metadata?.run_id || "previous run";
+    evalState.preservedNotice =
+      `The latest evaluation request was cancelled in the browser. Displaying the last completed evaluation (${prevRunId}) below.`;
+  } else {
+    evalState.response = null;
+    evalState.preservedNotice = null;
+  }
+  return true;
+}
+
+export function applyEvaluationFailure(state, requestSequence, errorMessage) {
+  const evalState = state.evaluation;
+  if (requestSequence !== evalState.requestSequence) return false;
+
+  evalState.isRunning = false;
+  evalState.controller = null;
+  evalState.cancelled = false;
+  evalState.cancelMessage = null;
+  evalState.error = errorMessage;
+  evalState.status = "failed";
+  evalState.phase1Status = "failed";
+  evalState.phase2Status = "waiting";
+  evalState.composerStatus = "failed";
+  evalState.agents = {
+    agent1: "failed",
+    agent2: "failed",
+    agent3: "failed",
+    swot_risk: "waiting",
+    mvp_recommendation: "waiting",
+    gtm_strategy: "waiting",
+  };
+
+  if (evalState.lastSuccessfulResponse) {
+    evalState.response = evalState.lastSuccessfulResponse;
+    const prevRunId = evalState.lastSuccessfulResponse.metadata?.run_id || "previous run";
+    evalState.preservedNotice =
+      `The latest evaluation request failed (${errorMessage}). Preserving the last completed evaluation (${prevRunId}) below.`;
+  } else {
+    evalState.response = null;
+    evalState.preservedNotice = null;
+  }
+  return true;
 }
