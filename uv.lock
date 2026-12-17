@@ -20,6 +20,7 @@ dependencies = [
     { name = "pydantic" },
     { name = "python-dotenv" },
     { name = "tavily-python" },
+    { name = "truststore" },
     { name = "uvicorn" },
 ]
 
@@ -43,6 +44,7 @@ requires-dist = [
     { name = "python-dotenv", specifier = ">=1.0,<2" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.11,<1" },
     { name = "tavily-python", specifier = ">=0.5,<1" },
+    { name = "truststore", specifier = ">=0.10,<1" },
     { name = "uvicorn", specifier = ">=0.32,<1" },
 ]
 provides-extras = ["dev"]

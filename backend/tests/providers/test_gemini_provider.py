@@ -4,10 +4,13 @@ import asyncio
 import hashlib
 import json
 import logging
+import ssl
 from datetime import UTC, datetime
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
+import truststore
 from google.genai import errors as genai_errors
 from google.genai import types
 from pydantic import ValidationError
@@ -121,6 +124,19 @@ def test_success_uses_one_structured_call_and_validates_output() -> None:
 
     expected_hash = hashlib.sha256(PROMPT_PATH.read_bytes()).hexdigest()
     assert provider.provenance.prompt_hash == expected_hash
+
+
+def test_async_gemini_client_uses_verified_system_trust_context() -> None:
+    sdk = SimpleNamespace(aio=object())
+    with patch("google.genai.Client", return_value=sdk) as create_client:
+        provider = GeminiIdeaUnderstandingProvider(live_config())
+        assert provider._get_client() is sdk.aio
+
+    options = create_client.call_args.kwargs["http_options"]
+    context = options.async_client_args["verify"]
+    assert isinstance(context, truststore.SSLContext)
+    assert context.verify_mode == ssl.CERT_REQUIRED
+    assert context.check_hostname is True
 
 
 def test_truncated_response_fails_after_exactly_one_generation_request() -> None:

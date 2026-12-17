@@ -1,6 +1,7 @@
 """FastAPI application entry point for the AI Startup Idea Validator."""
 
 import asyncio
+import logging
 import os
 import threading
 from collections.abc import AsyncIterator
@@ -11,9 +12,10 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from app.agents.competitor_analysis.agent import CompetitorDiscoveryAgent
+from app.agents.final_evaluation.schemas import FinalEvaluationResponse
 from app.agents.market_analysis import (
     MarketAnalysisAgent,
     MarketAnalysisRequest,
@@ -39,6 +41,8 @@ from app.agents.web_search.query_planner import (
 from app.agents.web_search.search_executor import SearchExecutor
 from app.graph.builder import (
     SHADOW_AGENT1_MAX_CONCURRENT_SEARCHES,
+    FinalEvaluationInvalidError,
+    FinalEvaluationMissingError,
     LangGraphAgentOrchestrator,
 )
 from app.graph.policies import policy_for_config
@@ -55,6 +59,11 @@ from app.providers.legacy_demo import (
     DemoIdeaAnalyzer,
     DemoLegacySearchProvider,
     DemoQueryPlanner,
+)
+from app.providers.llm_budget import (
+    BoundedCompetitorAnalysisProvider,
+    BoundedStructuredLLMProvider,
+    LLMConcurrencyBudget,
 )
 from app.providers.llm_router import (
     LLMAllProvidersFailedError,
@@ -83,6 +92,8 @@ from app.schemas.research import (
 _BACKEND_ENV_PATH = Path(__file__).resolve().parents[1] / ".env"
 load_dotenv(dotenv_path=_BACKEND_ENV_PATH, override=False)
 load_dotenv(override=False)
+
+logger = logging.getLogger(__name__)
 
 app = FastAPI(
     title="PitchCheck — AI Startup Idea Validator",
@@ -154,18 +165,58 @@ def _apply_llm_metadata_headers(
     response.headers["X-LLM-Fallback-Used"] = str(metadata.fallback_used).lower()
 
 
-def get_gemini_provider(request: Request) -> GeminiProvider | None:
-    """Construct Gemini only in LIVE mode; DEMO never creates an external client."""
-    if request.app.state.config.mode == "demo":
-        return None
-    return GeminiProvider()
+def _app_provider_init_lock(request: Request) -> threading.Lock:
+    """Return an app-scoped lock protecting lazy LIVE provider wrapper initialization."""
+    lock = getattr(request.app.state, "_provider_init_lock", None)
+    if isinstance(lock, threading.Lock):
+        return lock
+    lock = threading.Lock()
+    request.app.state._provider_init_lock = lock
+    return lock
 
 
-def get_groq_provider(request: Request) -> GroqProvider | None:
-    """Construct the optional Groq fallback only in LIVE mode."""
+def get_gemini_provider(request: Request) -> GeminiProvider | BoundedStructuredLLMProvider | None:
+    """Return the app-scoped bounded Gemini provider in LIVE mode, or None in DEMO mode."""
     if request.app.state.config.mode == "demo":
         return None
-    return GroqProvider()
+    cached = getattr(request.app.state, "shared_gemini_provider", None)
+    if cached is not None:
+        return cached
+    with _app_provider_init_lock(request):
+        cached = getattr(request.app.state, "shared_gemini_provider", None)
+        if cached is not None:
+            return cached
+        provider = GeminiProvider()
+        llm_budget = getattr(request.app.state, "llm_concurrency_budget", None)
+        wrapped = (
+            BoundedStructuredLLMProvider(provider, llm_budget, provider_name="gemini")
+            if isinstance(llm_budget, LLMConcurrencyBudget)
+            else provider
+        )
+        request.app.state.shared_gemini_provider = wrapped
+        return wrapped
+
+
+def get_groq_provider(request: Request) -> GroqProvider | BoundedStructuredLLMProvider | None:
+    """Return the app-scoped bounded Groq fallback in LIVE mode, or None in DEMO mode."""
+    if request.app.state.config.mode == "demo":
+        return None
+    cached = getattr(request.app.state, "shared_groq_provider", None)
+    if cached is not None:
+        return cached
+    with _app_provider_init_lock(request):
+        cached = getattr(request.app.state, "shared_groq_provider", None)
+        if cached is not None:
+            return cached
+        provider = GroqProvider()
+        llm_budget = getattr(request.app.state, "llm_concurrency_budget", None)
+        wrapped = (
+            BoundedStructuredLLMProvider(provider, llm_budget, provider_name="groq")
+            if isinstance(llm_budget, LLMConcurrencyBudget)
+            else provider
+        )
+        request.app.state.shared_groq_provider = wrapped
+        return wrapped
 
 
 def get_llm_service(
@@ -180,6 +231,29 @@ def get_llm_service(
         fallback_provider=groq_provider,
         enable_fallback=groq_provider is not None,
     )
+
+
+def get_shared_llm_service(
+    request: Request,
+    llm_service: LLMFallbackService | None = Depends(get_llm_service),
+) -> LLMFallbackService | None:
+    """Return the app-scoped shared LLMFallbackService in LIVE mode, preserving test overrides."""
+    if llm_service is None:
+        return None
+    default_gemini = getattr(request.app.state, "shared_gemini_provider", None)
+    default_groq = getattr(request.app.state, "shared_groq_provider", None)
+    # If dependencies were overridden in tests with custom providers, return the injected service.
+    if llm_service._primary is not default_gemini or llm_service._fallback is not default_groq:
+        return llm_service
+    cached = getattr(request.app.state, "shared_llm_service", None)
+    if isinstance(cached, LLMFallbackService):
+        return cached
+    with _app_provider_init_lock(request):
+        cached = getattr(request.app.state, "shared_llm_service", None)
+        if isinstance(cached, LLMFallbackService):
+            return cached
+        request.app.state.shared_llm_service = llm_service
+        return llm_service
 
 
 def get_idea_analyzer(
@@ -324,7 +398,13 @@ async def get_sequential_agent_orchestrator(
     if config.mode == "live":
         from app.providers.llm.competitor_analysis import GeminiCompetitorAnalysisProvider
 
-        llm_provider = GeminiCompetitorAnalysisProvider(config)
+        raw_llm_provider = GeminiCompetitorAnalysisProvider(config)
+        llm_budget = getattr(request.app.state, "llm_concurrency_budget", None)
+        llm_provider = (
+            BoundedCompetitorAnalysisProvider(raw_llm_provider, llm_budget)
+            if isinstance(llm_budget, LLMConcurrencyBudget)
+            else raw_llm_provider
+        )
     agent3_agent = CompetitorDiscoveryAgent(
         search_provider=search_provider,
         llm_provider=llm_provider,
@@ -350,6 +430,114 @@ async def get_sequential_agent_orchestrator(
 
 
 get_orchestrator = get_sequential_agent_orchestrator
+
+
+async def get_two_phase_evaluation_orchestrator(
+    request: Request,
+    agent1_runner: Agent1Runner = Depends(get_agent1_runner),
+    agent2_agent: MarketAnalysisAgent = Depends(get_market_analysis_agent),
+    shared_llm_service: LLMFallbackService | None = Depends(get_shared_llm_service),
+) -> AsyncIterator[LangGraphAgentOrchestrator]:
+    """Build the opt-in two-phase (6-agent + final composer) LangGraph orchestrator.
+
+    Reuses the application-scoped search provider, search call budget, LLM
+    concurrency budget, and shared `LLMFallbackService` without altering the
+    existing Phase 1 `/api/v1/orchestrator/run` endpoint.
+    """
+    config = request.app.state.config
+    if config.mode == "live" and shared_llm_service is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "live_provider_configuration_missing",
+                "message": "LIVE evaluation providers are not configured.",
+            },
+        )
+
+    raw_search_provider = request.app.state.pipeline_runner.provider
+    provider_semaphore = getattr(request.app.state.pipeline_runner, "provider_semaphore", None)
+    search_provider = (
+        SemaphoreBoundedSearchProvider(raw_search_provider, provider_semaphore)
+        if config.mode == "live"
+        and isinstance(provider_semaphore, (asyncio.Semaphore, UnifiedProviderCallBudget))
+        else raw_search_provider
+    )
+    orchestrator_search_concurrency = max(
+        1,
+        min(SHADOW_AGENT1_MAX_CONCURRENT_SEARCHES, config.max_concurrent_provider_calls),
+    )
+
+    effective_agent1_runner = agent1_runner
+    if (
+        isinstance(agent1_runner, Agent1Runner)
+        and isinstance(getattr(agent1_runner, "_search_executor", None), SearchExecutor)
+        and agent1_runner._search_executor.max_concurrent_searches == 1
+        and orchestrator_search_concurrency > 1
+    ):
+        base_executor = agent1_runner._search_executor
+        effective_agent1_runner = Agent1Runner(
+            idea_analyzer=agent1_runner._idea_analyzer,
+            query_planner=agent1_runner._query_planner,
+            search_executor=SearchExecutor(
+                provider=base_executor._provider,
+                max_results_per_query=base_executor._max_results_per_query,
+                search_depth=base_executor._search_depth,
+                min_content_length=base_executor._min_content_length,
+                min_relevance_score=base_executor._min_relevance_score,
+                max_concurrent_searches=orchestrator_search_concurrency,
+            ),
+            evidence_packager=agent1_runner._evidence_packager,
+        )
+
+    llm_provider = None
+    if config.mode == "live":
+        from app.providers.llm.competitor_analysis import GeminiCompetitorAnalysisProvider
+
+        raw_llm_provider = GeminiCompetitorAnalysisProvider(config)
+        llm_budget = getattr(request.app.state, "llm_concurrency_budget", None)
+        llm_provider = (
+            BoundedCompetitorAnalysisProvider(raw_llm_provider, llm_budget)
+            if isinstance(llm_budget, LLMConcurrencyBudget)
+            else raw_llm_provider
+        )
+    agent3_agent = CompetitorDiscoveryAgent(
+        search_provider=search_provider,
+        llm_provider=llm_provider,
+        max_concurrent_searches=orchestrator_search_concurrency,
+    )
+    execution_policy = policy_for_config(
+        config,
+        enable_live_retries=config.mode == "live",
+    )
+    try:
+        orchestrator = LangGraphAgentOrchestrator(
+            agent1_runner=effective_agent1_runner,
+            agent2_agent=agent2_agent,
+            agent3_agent=agent3_agent,
+            policy=execution_policy,
+            topology="two_phase",
+            strategic_mode="live" if config.mode == "live" else "demo",
+            strategic_llm_service=shared_llm_service if config.mode == "live" else None,
+        )
+    except Exception as exc:
+        close = getattr(llm_provider, "aclose", None)
+        if callable(close):
+            await close()
+        logger.exception("Failed to construct two-phase evaluation orchestrator.")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={
+                "code": "evaluation_graph_construction_failed",
+                "message": "The evaluation workflow could not be initialized.",
+            },
+        ) from exc
+
+    try:
+        yield orchestrator
+    finally:
+        close = getattr(llm_provider, "aclose", None)
+        if callable(close):
+            await close()
 
 
 @app.get("/", response_model=HealthResponse, tags=["Health"])
@@ -754,6 +942,75 @@ async def run_sequential_orchestration(
         ) from exc
 
 
+@app.post(
+    "/api/v2/evaluations",
+    response_model=FinalEvaluationResponse,
+    status_code=status.HTTP_200_OK,
+    tags=["Evaluations (v2)"],
+)
+async def run_two_phase_evaluation(
+    payload: StartupSubmission,
+    _live_slot: None = Depends(acquire_live_run_slot),
+    orchestrator: LangGraphAgentOrchestrator = Depends(
+        get_two_phase_evaluation_orchestrator
+    ),
+) -> FinalEvaluationResponse:
+    """Execute the complete two-phase 6-agent LangGraph workflow and return FinalEvaluationResponse.
+
+    Additive v2 contract preserving `/api/v1/orchestrator/run` unchanged.
+    Partial agent failures and insufficient-evidence outcomes are returned inside
+    the validated `FinalEvaluationResponse` rather than converted into HTTP 500.
+    """
+    try:
+        result = await orchestrator.run_evaluation(payload)
+    except asyncio.CancelledError:
+        raise
+    except HTTPException:
+        raise
+    except FinalEvaluationMissingError as exc:
+        logger.warning("Two-phase evaluation completed without final_evaluation output.")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={
+                "code": "final_evaluation_unavailable",
+                "message": "The evaluation workflow did not produce a final evaluation report.",
+            },
+        ) from exc
+    except FinalEvaluationInvalidError as exc:
+        logger.warning("Two-phase evaluation produced an invalid final_evaluation output.")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={
+                "code": "final_evaluation_invalid",
+                "message": "The evaluation workflow produced an invalid final report.",
+            },
+        ) from exc
+    except Exception as exc:
+        logger.exception("Unexpected error during two-phase evaluation request.")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={
+                "code": "evaluation_request_failed",
+                "message": "The evaluation request could not be completed.",
+            },
+        ) from exc
+
+    try:
+        # Verify concrete response JSON-serializability before returning.
+        result.model_dump(mode="json")
+    except (TypeError, ValueError, ValidationError) as exc:
+        logger.exception("Failed to serialize FinalEvaluationResponse.")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={
+                "code": "evaluation_serialization_failed",
+                "message": "The evaluation report could not be serialized.",
+            },
+        ) from exc
+
+    return result
+
+
 # Preserve this app's Agent 1 and Agent 2 handlers as we compose them with staging's M1/M2
 # routes and lifecycle.
 _agent1_app = app
@@ -796,7 +1053,7 @@ def create_app(db_path: Path | None = None, config=None) -> FastAPI:
         route
         for route in _agent1_app.router.routes
         if isinstance(route, APIRoute)
-        and route.path.startswith("/api/v1/")
+        and route.path.startswith(("/api/v1/", "/api/v2/"))
         and route.path != "/api/v1/health"
     ]
     mount_index = next(

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import threading
 
 import groq
 import httpx
@@ -41,6 +42,24 @@ class GroqInvalidResponseError(GroqProviderError):
     """Raised when Groq returns an empty or unreadable response."""
 
 
+def _extract_groq_usage(completion: object) -> dict[str, int] | None:
+    """Extract safe token usage counts when exposed by the Groq SDK completion."""
+    usage = getattr(completion, "usage", None)
+    if usage is None:
+        return None
+    prompt_tokens = getattr(usage, "prompt_tokens", None)
+    completion_tokens = getattr(usage, "completion_tokens", None)
+    total_tokens = getattr(usage, "total_tokens", None)
+    result: dict[str, int] = {}
+    if isinstance(prompt_tokens, int):
+        result["input_tokens"] = prompt_tokens
+    if isinstance(completion_tokens, int):
+        result["output_tokens"] = completion_tokens
+    if isinstance(total_tokens, int):
+        result["total_tokens"] = total_tokens
+    return result or None
+
+
 class GroqProvider:
     """Thin wrapper around the official Groq SDK for structured JSON generation."""
 
@@ -55,6 +74,12 @@ class GroqProvider:
         self._api_key_override = api_key
         self._model_override = model
         self._timeout_override = timeout_seconds
+        self._usage_local = threading.local()
+
+    @property
+    def last_usage(self) -> dict[str, int] | None:
+        """Return token usage metadata from the most recent call on this thread, if available."""
+        return getattr(self._usage_local, "usage", None)
 
     def _get_api_key(self) -> str:
         raw_key = (
@@ -116,6 +141,7 @@ class GroqProvider:
         """Send a prompt to Groq with JSON object output mode and return the raw JSON text."""
         client = self._create_client()
         model = self._get_model()
+        self._usage_local.usage = None
 
         messages: list[dict[str, str]] = []
         if system_instruction:
@@ -143,9 +169,16 @@ class GroqProvider:
             raise GroqAuthError("Groq API authentication failed.") from exc
         except groq.APIStatusError as exc:
             status_code = getattr(exc, "status_code", None)
+            msg_lower = str(exc).lower()
             if status_code in (408, 504):
                 raise GroqTimeoutError("Groq API request timed out.") from exc
-            if status_code == 429:
+            if (
+                status_code == 429
+                or (
+                    status_code == 413
+                    and ("rate_limit" in msg_lower or "tokens per minute" in msg_lower)
+                )
+            ):
                 raise GroqRateLimitError("Groq API rate limit exceeded.") from exc
             if status_code in (401, 403):
                 raise GroqAuthError("Groq API authentication failed.") from exc
@@ -165,6 +198,7 @@ class GroqProvider:
             if callable(close):
                 close()
 
+        self._usage_local.usage = _extract_groq_usage(completion)
         choices = getattr(completion, "choices", None)
         if not choices:
             raise GroqInvalidResponseError("Groq returned no completion choices.")

@@ -19,6 +19,22 @@ from app.providers.groq import (
     GroqTimeoutError,
     GroqUnavailableError,
 )
+from app.providers.llm_budget import (
+    DEFAULT_GEMINI_MAX_CONCURRENT,
+    DEFAULT_GROQ_MAX_CONCURRENT,
+    DEFAULT_LLM_ACQUIRE_TIMEOUT_SECONDS,
+    BoundedCompetitorAnalysisProvider,
+    BoundedIdeaUnderstandingProvider,
+    BoundedStructuredLLMProvider,
+    LLMConcurrencyBudget,
+    LLMConcurrencyCancelledError,
+    LLMConcurrencyError,
+    LLMConcurrencyTimeoutError,
+    ProviderPermitPool,
+    current_llm_cancel_event,
+    run_in_cancellable_thread,
+    wrap_structured_llm_provider,
+)
 from app.providers.llm_router import (
     LLMAllProvidersFailedError,
     LLMExecutionMetadata,
@@ -41,6 +57,12 @@ from app.providers.tavily import (
 )
 
 __all__ = [
+    "DEFAULT_GEMINI_MAX_CONCURRENT",
+    "DEFAULT_GROQ_MAX_CONCURRENT",
+    "DEFAULT_LLM_ACQUIRE_TIMEOUT_SECONDS",
+    "BoundedCompetitorAnalysisProvider",
+    "BoundedIdeaUnderstandingProvider",
+    "BoundedStructuredLLMProvider",
     "GeminiConfigError",
     "GeminiInvalidResponseError",
     "GeminiProvider",
@@ -57,11 +79,16 @@ __all__ = [
     "GroqTimeoutError",
     "GroqUnavailableError",
     "LLMAllProvidersFailedError",
+    "LLMConcurrencyBudget",
+    "LLMConcurrencyCancelledError",
+    "LLMConcurrencyError",
+    "LLMConcurrencyTimeoutError",
     "LLMExecutionMetadata",
     "LLMFallbackService",
     "LLMInvalidOutputError",
     "LLMOutputValidationError",
     "LLMRouterError",
+    "ProviderPermitPool",
     "StructuredGenerationResult",
     "TavilyAuthError",
     "TavilyConfigError",
@@ -72,4 +99,7 @@ __all__ = [
     "TavilySearchItem",
     "TavilyTimeoutError",
     "TavilyUnavailableError",
+    "current_llm_cancel_event",
+    "run_in_cancellable_thread",
+    "wrap_structured_llm_provider",
 ]

@@ -18,7 +18,10 @@ every field in `OrchestrationGraphState` belongs to one of three ownership class
      `resolved_target_customer`, `agent1_attempts`, `agent2_attempts`,
      `agent3_attempts`, `agent3_context_mode`, `execution_metadata`)
    - Research aggregation barrier: `aggregated_research`
-   - Phase 2 strategic analysis: `swot_*`, `mvp_*`, `gtm_*`
+   - Phase 2 shared input & strategic status: `phase2_research_input`,
+     `strategic_status` (exclusive single-owner at sequential fanout/join boundaries)
+   - Phase 2 strategic analysis: `swot_*`, `mvp_*`, `gtm_*` (disjoint single-owner
+     per strategic branch; stores concrete response models without down-conversion)
    - Synthesis & final output: `advisor_*`, `validation_report`, `overall_status`,
      `response`
 
@@ -49,7 +52,8 @@ import copy
 import math
 import time
 from collections.abc import Mapping, Sequence
-from typing import Annotated, Literal, TypedDict
+from enum import StrEnum
+from typing import TYPE_CHECKING, Annotated, Any, Literal, TypedDict
 
 from app.agents.competitor_analysis.schemas import CompetitorReport
 from app.agents.market_analysis.schemas import MarketAnalysisResponse
@@ -89,10 +93,44 @@ from app.graph.contracts import (
     SourceOriginRef,
     SourceSnippetRecord,
 )
+from app.graph.phase2_contracts import (
+    GTMStrategyOutput,
+    MVPRecommendationOutput,
+    Phase2ResearchInput,
+    SWOTRiskOutput,
+)
 from app.graph.policies import DEFAULT_EXECUTION_POLICY, GraphExecutionPolicy, is_valid_monotonic
 from app.schemas.agent1 import Agent1RunResponse
 
+if TYPE_CHECKING:
+    from app.agents.final_evaluation.schemas import ComposerError, FinalEvaluationResponse
+    from app.agents.gtm_strategy.schemas import GTMStrategyResponse
+    from app.agents.mvp_recommendation.schemas import MVPRecommendationResponse
+    from app.agents.swot_risk._phase2_schemas import SWOTRiskAnalysisResponse
+else:
+    # Runtime aliases to base Phase 2 contracts avoid circular imports across
+    # agent.schemas -> graph.grounding -> graph.context -> graph.state while
+    # allowing LangGraph get_type_hints() to resolve cleanly and LastValue
+    # channels to store concrete response instances verbatim (preserving MVP
+    # `could_have` priority without down-conversion).
+    SWOTRiskAnalysisResponse = SWOTRiskOutput
+    MVPRecommendationResponse = MVPRecommendationOutput
+    GTMStrategyResponse = GTMStrategyOutput
+    FinalEvaluationResponse = Any
+    ComposerError = Any
+
 Agent3ContextMode = Literal["pending", "full", "shared_context", "skipped", "budget_exhausted"]
+
+
+class StrategicStatus(StrEnum):
+    """Workflow-level lifecycle status for Phase 2 strategic analysis, independent of Phase 1."""
+
+    NOT_STARTED = "not_started"
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    PARTIAL = "partial"
+    INSUFFICIENT_EVIDENCE = "insufficient_evidence"
+    FAILED = "failed"
 
 
 def _values_strictly_equal(left: object, right: object) -> bool:
@@ -344,23 +382,29 @@ class OrchestrationGraphState(TypedDict, total=False):
     agent3_output: CompetitorReport | None
     agent3_errors: list[AgentError]
 
-    # --- Research aggregation & evidence validation (future barrier node; exclusive owner) ---
+    # --- Research aggregation & evidence validation (barrier node; exclusive owner) ---
     aggregated_research: AggregatedResearchBundle | None
 
-    # --- Phase 2: Strategic analysis agents (provisional contracts; disjoint ownership) ---
+    # --- Phase 2: Shared input & independent strategic workflow status ---
+    # Owned exclusively by sequential Phase 2 boundary nodes (fanout / join); read-only
+    # during parallel SWOT / MVP / GTM execution.
+    phase2_research_input: Phase2ResearchInput | None
+    strategic_status: StrategicStatus
+
+    # --- Phase 2: Strategic analysis agents (concrete responses; disjoint ownership) ---
     # SWOT & Risk Analysis
     swot_status: AgentStatus
-    swot_output: ProvisionalSWOTOutput | None
+    swot_output: SWOTRiskAnalysisResponse | None
     swot_errors: list[AgentError]
 
-    # MVP Recommendation
+    # MVP Recommendation (concrete MVPRecommendationResponse preserved without down-conversion)
     mvp_status: AgentStatus
-    mvp_output: ProvisionalMVPOutput | None
+    mvp_output: MVPRecommendationResponse | None
     mvp_errors: list[AgentError]
 
     # Go-to-Market Strategy
     gtm_status: AgentStatus
-    gtm_output: ProvisionalGTMOutput | None
+    gtm_output: GTMStrategyResponse | None
     gtm_errors: list[AgentError]
 
     # --- Startup Advisor & Final Validation Report (provisional; exclusive ownership) ---
@@ -368,6 +412,11 @@ class OrchestrationGraphState(TypedDict, total=False):
     advisor_output: ProvisionalStartupAdvisorOutput | None
     advisor_errors: list[AgentError]
     validation_report: ProvisionalValidationReport | None
+
+    # --- Step 5: Deterministic Final Evaluation Composition (exclusive sequential owner) ---
+    final_evaluation: FinalEvaluationResponse | None
+    final_evaluation_status: AgentStatus
+    final_evaluation_errors: list[ComposerError]
 
     # --- Internal execution, deadline, and observability metadata ---
     workflow_started_monotonic: float
@@ -460,6 +509,8 @@ def create_initial_state(
         "agent3_output": None,
         "agent3_errors": [],
         "aggregated_research": None,
+        "phase2_research_input": None,
+        "strategic_status": StrategicStatus.NOT_STARTED,
         "swot_status": AgentStatus.WAITING,
         "swot_output": None,
         "swot_errors": [],
@@ -473,6 +524,9 @@ def create_initial_state(
         "advisor_output": None,
         "advisor_errors": [],
         "validation_report": None,
+        "final_evaluation": None,
+        "final_evaluation_status": AgentStatus.WAITING,
+        "final_evaluation_errors": [],
         "workflow_started_monotonic": started,
         "workflow_deadline_monotonic": deadline,
         "agent1_attempts": 0,
@@ -519,6 +573,7 @@ __all__ = [
     "SharedInputContext",
     "SourceOriginRef",
     "SourceSnippetRecord",
+    "StrategicStatus",
     "create_initial_state",
     "default_execution_metadata",
     "empty_agent_retry_record",

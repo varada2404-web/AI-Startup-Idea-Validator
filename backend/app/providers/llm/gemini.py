@@ -3,14 +3,17 @@
 import asyncio
 import hashlib
 import json
+import ssl
 from pathlib import Path
 from typing import Any
 
+import truststore
 from google.genai import types
 from pydantic import ConfigDict, ValidationError
 
 from app.config.settings import ApplicationConfig
 from app.providers.llm.errors import ProviderFailure
+from app.providers.llm_budget import LLMConcurrencyBudget, LLMConcurrencyTimeoutError
 from app.schemas.contracts import (
     IdeaBrief,
     ProviderError,
@@ -40,12 +43,19 @@ class GeminiIdeaUnderstandingProvider:
     logs SDK exceptions, raw response bodies, prompts, or credentials.
     """
 
-    def __init__(self, config: ApplicationConfig, client: Any | None = None) -> None:
+    def __init__(
+        self,
+        config: ApplicationConfig,
+        client: Any | None = None,
+        *,
+        llm_budget: LLMConcurrencyBudget | None = None,
+    ) -> None:
         if config.mode != "live" or not config.gemini_api_key or not config.gemini_model:
             raise ValueError("Gemini provider requires LIVE mode, a key, and a model setting.")
         self._config = config
         self._client = client
         self._sync_client: Any | None = None
+        self._llm_budget: LLMConcurrencyBudget | None = llm_budget
         self._prompt = PROMPT_PATH.read_text(encoding="utf-8")
         prompt_hash = hashlib.sha256(PROMPT_PATH.read_bytes()).hexdigest()
         self.provenance = ProviderRunProvenance(
@@ -55,21 +65,50 @@ class GeminiIdeaUnderstandingProvider:
             prompt_hash=prompt_hash,
         )
 
+    @property
+    def llm_budget(self) -> LLMConcurrencyBudget | None:
+        return self._llm_budget
+
+    def attach_llm_budget(self, llm_budget: LLMConcurrencyBudget) -> None:
+        """Bind an application-scoped LLMConcurrencyBudget to this provider."""
+        self._llm_budget = llm_budget
+
     async def extract_idea_brief(self, request: ValidationRequest) -> IdeaBrief:
         try:
             client = self._get_client()
-            async with asyncio.timeout(self._config.gemini_timeout_seconds):
-                response = await client.models.generate_content(
-                    model=self._config.gemini_model,
-                    contents=self._input_content(request),
-                    config=self._generation_config(
-                        system_instruction=self._prompt,
-                        response_mime_type="application/json",
-                        response_schema=GeminiIdeaBriefOutput,
-                        max_output_tokens=self._config.gemini_max_output_tokens,
-                        temperature=0,
-                    ),
-                )
+            if self._llm_budget is not None:
+                async with self._llm_budget.async_permit("gemini"):
+                    async with asyncio.timeout(self._config.gemini_timeout_seconds):
+                        response = await client.models.generate_content(
+                            model=self._config.gemini_model,
+                            contents=self._input_content(request),
+                            config=self._generation_config(
+                                system_instruction=self._prompt,
+                                response_mime_type="application/json",
+                                response_schema=GeminiIdeaBriefOutput,
+                                max_output_tokens=self._config.gemini_max_output_tokens,
+                                temperature=0,
+                            ),
+                        )
+            else:
+                async with asyncio.timeout(self._config.gemini_timeout_seconds):
+                    response = await client.models.generate_content(
+                        model=self._config.gemini_model,
+                        contents=self._input_content(request),
+                        config=self._generation_config(
+                            system_instruction=self._prompt,
+                            response_mime_type="application/json",
+                            response_schema=GeminiIdeaBriefOutput,
+                            max_output_tokens=self._config.gemini_max_output_tokens,
+                            temperature=0,
+                        ),
+                    )
+        except LLMConcurrencyTimeoutError:
+            raise self._failure(
+                "timeout",
+                "Gemini request timed out waiting for concurrency capacity. Try again later.",
+                True,
+            ) from None
         except TimeoutError:
             raise self._failure("timeout", "Gemini request timed out. Try again later.", True)
         except ProviderFailure:
@@ -127,6 +166,9 @@ class GeminiIdeaUnderstandingProvider:
                 http_options=types.HttpOptions(
                     timeout=round(self._config.gemini_timeout_seconds * 1000),
                     retry_options=types.HttpRetryOptions(attempts=1),
+                    async_client_args={
+                        "verify": truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                    },
                 ),
             )
             self._client = self._sync_client.aio

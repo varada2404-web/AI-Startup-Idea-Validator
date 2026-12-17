@@ -37,6 +37,7 @@ from app.providers.groq import (
     GroqUnavailableError,
 )
 from app.providers.llm.errors import ProviderFailure
+from app.providers.llm_budget import LLMConcurrencyCancelledError
 from app.providers.llm_router import (
     LLMAllProvidersFailedError,
     LLMInvalidOutputError,
@@ -91,13 +92,24 @@ class GraphExecutionPolicy(BaseModel):
     agent1_timeout_seconds: float = Field(default=120.0, gt=0.0, le=3600.0)
     agent2_timeout_seconds: float = Field(default=120.0, gt=0.0, le=3600.0)
     agent3_timeout_seconds: float = Field(default=90.0, gt=0.0, le=3600.0)
+    # Phase 2 strategic agents each execute 1 structured LLM call (Gemini 30s +
+    # optional Groq fallback 30s + bounded permit wait/grounding headroom) in
+    # parallel, fitting cleanly within remaining workflow_timeout_seconds (300s).
+    swot_timeout_seconds: float = Field(default=90.0, gt=0.0, le=3600.0)
+    mvp_timeout_seconds: float = Field(default=90.0, gt=0.0, le=3600.0)
+    gtm_timeout_seconds: float = Field(default=90.0, gt=0.0, le=3600.0)
     min_node_budget_seconds: float = Field(default=5.0, ge=0.0, le=60.0)
 
     # Bounded per-agent retries (at most 2 retries after the initial attempt = 3 total attempts).
     # Defaults to 0 so retries are explicit and Stage 1 sequential parity is preserved by default.
+    # Phase 2 strategic nodes default to 0 retries (LLMFallbackService already coordinates
+    # Gemini->Groq fallback and timed-out asyncio.to_thread workers must not be retried).
     agent1_max_retries: int = Field(default=0, ge=0, le=2)
     agent2_max_retries: int = Field(default=0, ge=0, le=2)
     agent3_max_retries: int = Field(default=0, ge=0, le=2)
+    swot_max_retries: int = Field(default=0, ge=0, le=2)
+    mvp_max_retries: int = Field(default=0, ge=0, le=2)
+    gtm_max_retries: int = Field(default=0, ge=0, le=2)
     retry_initial_backoff_seconds: float = Field(default=1.0, ge=0.0, le=30.0)
     retry_backoff_factor: float = Field(default=2.0, ge=1.0, le=10.0)
     retry_max_backoff_seconds: float = Field(default=6.0, ge=0.0, le=60.0)
@@ -131,7 +143,32 @@ class GraphExecutionPolicy(BaseModel):
             self.agent1_max_retries > 0
             or self.agent2_max_retries > 0
             or self.agent3_max_retries > 0
+            or self.swot_max_retries > 0
+            or self.mvp_max_retries > 0
+            or self.gtm_max_retries > 0
         )
+
+    def timeout_for_phase2_agent(self, agent: str) -> float:
+        """Return configured timeout seconds for a Phase 2 strategic agent."""
+        normalized = agent.strip().lower()
+        if normalized == "swot_risk":
+            return self.swot_timeout_seconds
+        if normalized == "mvp_recommendation":
+            return self.mvp_timeout_seconds
+        if normalized == "gtm_strategy":
+            return self.gtm_timeout_seconds
+        raise ValueError(f"Unsupported Phase 2 strategic agent for timeout policy: {agent!r}.")
+
+    def max_retries_for_phase2_agent(self, agent: str) -> int:
+        """Return configured graph-level max retries for a Phase 2 strategic agent."""
+        normalized = agent.strip().lower()
+        if normalized == "swot_risk":
+            return self.swot_max_retries
+        if normalized == "mvp_recommendation":
+            return self.mvp_max_retries
+        if normalized == "gtm_strategy":
+            return self.gtm_max_retries
+        raise ValueError(f"Unsupported Phase 2 strategic agent for retry policy: {agent!r}.")
 
 
 DEFAULT_EXECUTION_POLICY = GraphExecutionPolicy()
@@ -295,7 +332,7 @@ _PROVIDER_FAILURE_VALIDATION_CODES = frozenset(
 
 def classify_exception(exc: BaseException) -> ErrorClassification:
     """Deterministically classify an exception without exposing raw messages or secrets."""
-    if isinstance(exc, asyncio.CancelledError):
+    if isinstance(exc, (asyncio.CancelledError, LLMConcurrencyCancelledError)):
         return ErrorClassification(
             category=ErrorCategory.CANCELLED,
             safe_code="cancelled",
@@ -579,6 +616,22 @@ def effective_node_timeout(
     if remaining <= 0.0 or remaining < float(min_budget_seconds):
         return None
     return min(float(configured_timeout_seconds), remaining)
+
+
+def phase2_node_timeout(
+    policy: GraphExecutionPolicy,
+    agent: str,
+    deadline_monotonic: float,
+    *,
+    now: float | None = None,
+) -> float | None:
+    """Bound a Phase 2 strategic node's timeout by the remaining workflow deadline."""
+    return effective_node_timeout(
+        policy.timeout_for_phase2_agent(agent),
+        deadline_monotonic,
+        min_budget_seconds=policy.min_node_budget_seconds,
+        now=now,
+    )
 
 
 @dataclass(frozen=True)

@@ -11,6 +11,7 @@ from app.agents.competitor_analysis import CompetitorDiscoveryAgent
 from app.agents.competitor_analysis.schemas import CompetitorReport
 from app.pipeline.runner import PIPELINE_STAGES, PipelineRunner
 from app.pipeline.store import RunStore
+from app.providers.llm_budget import BoundedCompetitorAnalysisProvider, LLMConcurrencyBudget
 from app.providers.search.base import SemaphoreBoundedSearchProvider
 from app.providers.search.budget import UnifiedProviderCallBudget
 from app.schemas.contracts import (
@@ -59,7 +60,13 @@ async def discover_competitors(
     if config.mode == "live":
         from app.providers.llm.competitor_analysis import GeminiCompetitorAnalysisProvider
 
-        llm_provider = GeminiCompetitorAnalysisProvider(config)
+        raw_llm_provider = GeminiCompetitorAnalysisProvider(config)
+        llm_budget = getattr(request.app.state, "llm_concurrency_budget", None)
+        llm_provider = (
+            BoundedCompetitorAnalysisProvider(raw_llm_provider, llm_budget)
+            if isinstance(llm_budget, LLMConcurrencyBudget)
+            else raw_llm_provider
+        )
 
     agent = CompetitorDiscoveryAgent(
         search_provider=search_provider,

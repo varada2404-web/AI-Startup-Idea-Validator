@@ -12,6 +12,12 @@ NODE_AGENT2 = "agent2"
 NODE_AGENT3 = "agent3"
 NODE_AGGREGATE = "aggregate"
 NODE_RESEARCH_JOIN = "research_join"
+NODE_STRATEGIC_FANOUT = "strategic_fanout"
+NODE_SWOT = "swot_risk"
+NODE_MVP = "mvp_recommendation"
+NODE_GTM = "gtm_strategy"
+NODE_STRATEGIC_JOIN = "strategic_join"
+NODE_FINAL_EVALUATION = "final_evaluation_composer"
 
 
 def route_after_agent1(

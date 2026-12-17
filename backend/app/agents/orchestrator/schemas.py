@@ -45,6 +45,9 @@ class AgentName(StrEnum):
     AGENT1 = "agent1"
     AGENT2 = "agent2"
     AGENT3 = "agent3"
+    SWOT_RISK = "swot_risk"
+    MVP_RECOMMENDATION = "mvp_recommendation"
+    GTM_STRATEGY = "gtm_strategy"
 
 
 class StartupSubmission(BaseModel):
