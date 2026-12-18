@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#17151d">
+  <meta name="description" content="PitchCheck turns startup ideas into evidence-backed opportunity evaluations through six specialized research and strategy agents.">
+  <title>PitchCheck — AI Startup Validation Studio</title>
+  <link rel="stylesheet" href="/css/styles.css">
+  <script type="module" src="/js/bootstrap.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to content</a>
+  <header class="topbar" id="top">
+    <a class="brand" href="#top" aria-label="PitchCheck home"><span class="brand-mark" aria-hidden="true">P</span><span>PitchCheck<span class="brand-period">.</span></span></a>
+    <nav class="main-nav" aria-label="Main navigation">
+      <a href="#idea-studio">Overview</a>
+      <a href="#research-progress">Validation Workspace</a>
+      <a id="nav-report-link" href="#evaluation-report" hidden>Evaluation Report</a>
+    </nav>
+    <div class="topbar-meta">
+      <span class="edition-tag">SIX-AGENT EVALUATION</span>
+      <span class="demo-badge" id="mode-badge"><span class="pulse-dot" aria-hidden="true"></span> CONNECTING</span>
+    </div>
+  </header>
+
+  <main id="main-content">
+    <section class="hero chapter-dark" id="idea-studio" aria-labelledby="page-title">
+      <div class="hero-grain" aria-hidden="true"></div>
+      <div class="hero-orb hero-orb-one" aria-hidden="true"></div>
+      <div class="hero-orb hero-orb-two" aria-hidden="true"></div>
+      <div class="hero-copy">
+        <p class="eyebrow eyebrow-light"><span class="eyebrow-line"></span> EVIDENCE-DRIVEN STARTUP VALIDATION</p>
+        <h1 id="page-title">Turn Your Startup Idea Into an <em>Evidence-Backed</em> Opportunity.</h1>
+        <p class="hero-intro">Bring one clear idea. PitchCheck researches its market and competitive context, then develops strategic recommendations in one traceable evaluation.</p>
+        <p class="demo-notice"><strong>Six specialized agents. One coherent evaluation.</strong> Research findings, strategic analysis, evidence, and uncertainty remain clearly distinguished.</p>
+        <a class="text-link" href="#idea-form">Start a validation run <span aria-hidden="true">↓</span></a>
+      </div>
+
+      <div class="validation-scene" aria-label="Startup idea submission workspace">
+        <div class="scene-halo" aria-hidden="true"></div>
+        <article class="float-card float-card-research" aria-hidden="true"><span class="float-kicker">01–03 · PARALLEL RESEARCH</span><div class="mini-lines"><i></i><i></i><i></i></div><span class="float-caption">Idea · Market · Competitors</span></article>
+        <article class="float-card float-card-hypothesis" aria-hidden="true"><span class="float-kicker">04–06 · STRATEGIC ANALYSIS</span><span class="float-serif">SWOT, MVP<br>&amp; Go-to-Market.</span><span class="unknown-pill">EVIDENCE-GROUNDED</span></article>
+        <article class="float-card float-card-source" aria-hidden="true"><span class="source-mark">↗</span><span class="float-kicker">CONSOLIDATED REPORT</span><span class="float-caption">Traceable findings · Visible limitations</span></article>
+
+        <div class="idea-card glass-card" id="idea-card">
+          <div class="idea-card-top">
+            <span class="card-index">PITCHCHECK <span>NEW EVALUATION</span></span>
+            <span class="card-status"><span class="status-dot status-idle" id="card-status-dot" aria-hidden="true"></span><span id="card-status-text">READY</span></span>
+          </div>
+          <div class="idea-card-heading">
+            <span class="eyebrow eyebrow-light">SUBMIT YOUR CONCEPT</span>
+            <h2>Start With Your <em>Idea</em></h2>
+            <p class="idea-card-subtitle">Describe what you want to build and who it serves. We’ll return the completed evaluation when research and analysis finish.</p>
+          </div>
+          <form id="idea-form" novalidate>
+            <div class="field-group">
+              <label for="idea">Startup idea</label>
+              <textarea id="idea" name="idea" minlength="20" maxlength="4000" required aria-describedby="idea-error char-count" placeholder="Describe the problem, product or service, and how it works."></textarea>
+              <div class="field-foot"><span>20–4,000 characters</span><span id="char-count">0 / 4,000 characters</span></div>
+              <p class="field-error" id="idea-error" aria-live="polite"></p>
+            </div>
+            <div class="field-row-two">
+              <div class="field-group">
+                <label for="target-geography">Target geography</label>
+                <input id="target-geography" name="target_geography" minlength="2" maxlength="120" required aria-describedby="target-geography-error" placeholder="e.g., India">
+                <p class="field-error" id="target-geography-error" aria-live="polite"></p>
+              </div>
+              <div class="field-group">
+                <label for="target-customer">Target customer <span class="label-optional">(Optional)</span></label>
+                <input id="target-customer" name="target_customer" maxlength="300" aria-describedby="target-customer-error" placeholder="e.g., Independent retailers">
+                <p class="field-error" id="target-customer-error" aria-live="polite"></p>
+              </div>
+            </div>
+            <div class="form-error" id="form-validation-error" role="alert" hidden></div>
+            <div class="tp-callout tp-callout-danger" id="evaluation-error" role="alert" hidden></div>
+            <button id="retry-evaluation-button" type="button" class="ghost-button ghost-button-accent" hidden>Try again</button>
+            <button id="submit-button" type="submit" class="primary-button"><span class="button-label">Run full evaluation</span><span class="button-arrow" aria-hidden="true">↗</span></button>
+            <button id="cancel-evaluation-button" type="button" class="ghost-button" hidden>Cancel this request</button>
+            <p class="privacy-note">Runs the complete two-phase workflow through <code>POST /api/v2/evaluations</code>. Results from completed previous runs remain available if a later request fails.</p>
+          </form>
+        </div>
+        <span class="scene-index" aria-hidden="true">PITCHCHECK / 01–06</span>
+      </div>
+      <div class="hero-foot" aria-label="Validation workflow overview">
+        <span class="hero-foot-label">TWO-PHASE EVALUATION · SIX AGENTS · ONE REPORT</span>
+        <div class="chapter-carousel"><div class="chapter-rail" role="list" aria-label="Evaluation stages">
+          <a class="rail-card" href="#research-progress"><span>01–03</span><span>Parallel<br>Research</span><b aria-hidden="true">↗</b></a>
+          <a class="rail-card" href="#research-progress"><span>↕</span><span>Evidence<br>Aggregation</span><b aria-hidden="true">↗</b></a>
+          <a class="rail-card" href="#research-progress"><span>04–06</span><span>Parallel<br>Strategy</span><b aria-hidden="true">↗</b></a>
+          <a class="rail-card" href="#evaluation-report"><span>✦</span><span>Final<br>Evaluation</span><b aria-hidden="true">↗</b></a>
+        </div></div>
+      </div>
+    </section>
+
+    <section class="progress-chapter chapter-lavender" id="research-progress" aria-labelledby="progress-title">
+      <div class="chapter-inner progress-hub">
+        <div class="progress-hub-header">
+          <div class="progress-intro">
+            <p class="eyebrow"><span class="eyebrow-line"></span> TWO-PHASE LANGGRAPH WORKFLOW</p>
+            <h2 id="progress-title">Research first.<br><em>Strategy next.</em></h2>
+            <p>Three research agents work in parallel, their evidence is consolidated, then three strategic agents analyze that shared research. The endpoint returns completed statuses rather than live per-agent progress.</p>
+          </div>
+          <div class="shared-idea-banner" id="evaluation-workflow-status" aria-live="polite">
+            <div class="shared-idea-meta"><span class="eyebrow">EVALUATION STATUS</span><span class="tp-elapsed-chip" id="evaluation-elapsed" hidden></span></div>
+            <p class="shared-idea-text" id="evaluation-run-status">Ready when you are</p>
+          </div>
+        </div>
+        <div class="tp-workspace" id="evaluation-workspace" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <section class="progress-chapter" id="evaluation-report" aria-labelledby="report-title" hidden>
+      <div class="chapter-inner">
+        <div class="progress-intro report-intro">
+          <p class="eyebrow"><span class="eyebrow-line"></span> YOUR STARTUP EVALUATION</p>
+          <h2 id="report-title">A grounded view of<br><em>the opportunity.</em></h2>
+          <p>Explore the six agent assessments, the consolidated conclusions, supporting evidence, and the limits of what could be established.</p>
+        </div>
+        <div id="evaluation-preserved-banner" class="tp-callout tp-preserved-callout" hidden></div>
+        <div id="evaluation-mode-callout" class="orchestration-mode-callout" hidden></div>
+        <div id="evaluation-meta-strip" class="tp-meta-strip" hidden></div>
+        <nav id="evaluation-nav-wrap" aria-label="Evaluation report navigation"></nav>
+        <div id="evaluation-report-root"></div>
+      </div>
+    </section>
+  </main>
+  <footer class="site-footer"><a class="brand" href="#top"><span class="brand-mark" aria-hidden="true">P</span><span>PitchCheck<span class="brand-period">.</span></span></a><p>Evidence first. Uncertainty in view.</p></footer>
+</body>
+</html>
