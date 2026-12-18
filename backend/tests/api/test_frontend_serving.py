@@ -1,6 +1,8 @@
-"""Tests verifying FastAPI serves the PitchCheck frontend alongside Agent 1 & Agent 2 APIs."""
+"""Tests verifying FastAPI serves the current six-agent PitchCheck frontend."""
 
 from __future__ import annotations
+
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 
@@ -9,7 +11,7 @@ from app.main import app
 client = TestClient(app)
 
 
-def test_root_content_negotiation_serves_html_for_browser_and_json_for_api():
+def test_root_content_negotiation_serves_html_for_browser_and_json():
     api_resp = client.get("/", headers={"Accept": "application/json"})
     assert api_resp.status_code == 200
     assert api_resp.json() == {"message": "AI Startup Idea Validator API is running"}
@@ -23,12 +25,19 @@ def test_root_content_negotiation_serves_html_for_browser_and_json_for_api():
     )
     assert browser_resp.status_code == 200
     assert "text/html" in browser_resp.headers["content-type"]
+    frontend_index = Path(__file__).resolve().parents[3] / "frontend" / "index.html"
+    assert browser_resp.text == frontend_index.read_text(encoding="utf-8")
     assert "PitchCheck" in browser_resp.text
+    assert 'id="idea-form"' in browser_resp.text
+    assert 'id="idea"' in browser_resp.text
     assert 'id="target-geography"' in browser_resp.text
     assert 'id="target-customer"' in browser_resp.text
-    assert 'id="run-agent2-button"' in browser_resp.text
-    assert 'id="agent2-results"' in browser_resp.text
-    assert 'id="combined-summary"' in browser_resp.text
+    assert 'name="idea"' in browser_resp.text
+    assert 'name="target_geography"' in browser_resp.text
+    assert 'name="target_customer"' in browser_resp.text
+    assert 'id="evaluation-workspace"' in browser_resp.text
+    assert 'href="/css/styles.css"' in browser_resp.text
+    assert 'src="/js/bootstrap.js"' in browser_resp.text
 
 
 def test_api_health_and_frontend_static_assets_load():
@@ -44,6 +53,11 @@ def test_api_health_and_frontend_static_assets_load():
         "/js/api.js",
         "/js/render.js",
         "/js/render_market.js",
+        "/js/bootstrap.js",
+        "/js/render_report.js",
+        "/js/render_research.js",
+        "/js/render_strategy.js",
+        "/js/render_workspace.js",
         "/js/app.js",
     )
     for asset_path in ("/css/styles.css", *js_assets):

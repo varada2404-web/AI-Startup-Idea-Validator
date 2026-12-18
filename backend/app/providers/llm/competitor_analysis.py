@@ -1,15 +1,16 @@
-﻿"""Gemini provider for competitor analysis â€” reasons over live search snippets."""
+"""Gemini provider for competitor analysis — reasons over live search snippets."""
 
 from __future__ import annotations
 
 import asyncio
 import json
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from google.genai import types
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.agents.competitor_analysis.schemas import SourceExcerpt
 from app.config.settings import ApplicationConfig
 from app.providers.llm.errors import ProviderFailure
 from app.schemas.contracts import ProviderError
@@ -25,26 +26,47 @@ PROMPT_PATH = Path(__file__).resolve().parents[2] / "prompts" / "competitor_anal
 # ---------------------------------------------------------------------------
 
 
-class CompetitorProfileOutput(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class CompetitorClaimOutput(BaseModel):
+    field: Literal[
+        "description", "offering", "strength", "weakness", "market_gap", "official_website"
+    ]
+    text: str
+    claim_type: Literal["source_attributed", "inference"]
+    source_ids: list[str] = Field(default_factory=list)
+    source_excerpts: list[SourceExcerpt] = Field(default_factory=list)
+    inference_basis: str | None = None
 
+
+class CompetitorProfileOutput(BaseModel):
     name: str
-    # Official product/company website, not automatically a citation.
-    url: str = ""
-    # Supporting source URLs must be copied from the supplied retrieved snippets.
-    source_urls: list[str] = Field(default_factory=list)
-    description: str = ""
-    offerings: list[str] = Field(default_factory=list)
-    strengths: list[str] = Field(default_factory=list)
-    weaknesses: list[str] = Field(default_factory=list)
+    url: str
+    official_url: str | None = None
+    competitor_type: Literal["direct", "indirect", "substitute", "unknown"] = "unknown"
+    classification_basis: str | None = None
+    claims: list[CompetitorClaimOutput] = Field(default_factory=list)
 
 
 class CompetitorAnalysisOutput(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    """Gemini wire-compatible response schema (omits extra='forbid' so REST API accepts it)."""
 
     competitors: list[CompetitorProfileOutput] = Field(default_factory=list)
-    gap_analysis: list[str] = Field(default_factory=list)
+    gap_analysis: list[CompetitorClaimOutput] = Field(default_factory=list)
     summary: str = ""
+
+
+class _StrictCompetitorClaimOutput(CompetitorClaimOutput):
+    model_config = ConfigDict(extra="forbid")
+
+
+class _StrictCompetitorProfileOutput(CompetitorProfileOutput):
+    model_config = ConfigDict(extra="forbid")
+    claims: list[_StrictCompetitorClaimOutput] = Field(default_factory=list)
+
+
+class _StrictCompetitorAnalysisOutput(CompetitorAnalysisOutput):
+    model_config = ConfigDict(extra="forbid")
+    competitors: list[_StrictCompetitorProfileOutput] = Field(default_factory=list)
+    gap_analysis: list[_StrictCompetitorClaimOutput] = Field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -71,14 +93,14 @@ class GeminiCompetitorAnalysisProvider:
     async def analyse(
         self,
         idea: str,
-        snippets: list[dict[str, str]],
+        snippets: list[dict[str, Any]],
         *,
         context: Agent3Context | None = None,
     ) -> CompetitorAnalysisOutput:
         """
         Args:
             idea: Plain-text startup idea.
-            snippets: List of dicts with keys 'query', 'title', 'url', 'text'.
+            snippets: Retrieved source records with stable IDs and occurrences metadata.
 
         Returns:
             Structured CompetitorAnalysisOutput parsed from Gemini's response.
@@ -104,7 +126,7 @@ class GeminiCompetitorAnalysisProvider:
                         system_instruction=self._prompt,
                         response_mime_type="application/json",
                         response_schema=CompetitorAnalysisOutput,
-                        max_output_tokens=self._config.gemini_max_output_tokens,
+                        max_output_tokens=self._config.competitor_analysis_max_output_tokens,
                         temperature=0,
                     ),
                 )
@@ -114,6 +136,12 @@ class GeminiCompetitorAnalysisProvider:
             raise
         except Exception as exc:
             raise self._classify(exc) from None
+
+        if self._response_is_incomplete(response):
+            raise self._failure(
+                "incomplete_response",
+                "Gemini competitor analysis output was truncated by the token limit.",
+            )
 
         return self._parse(response)
 
@@ -167,11 +195,24 @@ class GeminiCompetitorAnalysisProvider:
         values["automatic_continuation"] = False
         return types.GenerateContentConfig(**values)
 
+    @staticmethod
+    def _response_is_incomplete(response: Any) -> bool:
+        for candidate in getattr(response, "candidates", None) or []:
+            reason = getattr(candidate, "finish_reason", None)
+            reason_value = getattr(reason, "value", reason)
+            normalized = str(reason_value).upper()
+            if normalized.endswith("MAX_TOKENS") or normalized.endswith("CONTINUATION"):
+                return True
+        return False
+
     def _parse(self, response: Any) -> CompetitorAnalysisOutput:
         try:
             parsed = getattr(response, "parsed", None)
             if parsed is not None:
-                return CompetitorAnalysisOutput.model_validate(parsed)
+                validated = _StrictCompetitorAnalysisOutput.model_validate(
+                    parsed.model_dump() if isinstance(parsed, BaseModel) else parsed
+                )
+                return CompetitorAnalysisOutput.model_validate(validated.model_dump())
             text = getattr(response, "text", None)
             if not isinstance(text, str) or not text.strip():
                 raise self._failure("malformed_response", "Gemini returned no competitor analysis.")
@@ -181,7 +222,8 @@ class GeminiCompetitorAnalysisProvider:
                 raise self._failure(
                     "malformed_response", "Gemini returned malformed competitor analysis JSON."
                 ) from None
-            return CompetitorAnalysisOutput.model_validate(payload)
+            validated = _StrictCompetitorAnalysisOutput.model_validate(payload)
+            return CompetitorAnalysisOutput.model_validate(validated.model_dump())
         except ProviderFailure:
             raise
         except Exception:

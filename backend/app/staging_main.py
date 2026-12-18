@@ -1,4 +1,4 @@
-﻿"""FastAPI application factory and local demo entry point."""
+"""FastAPI application factory and local demo entry point."""
 
 import asyncio
 from collections.abc import AsyncIterator
@@ -17,6 +17,11 @@ from app.core.errors import http_error_handler, validation_error_handler
 from app.pipeline.runner import PipelineRunner
 from app.pipeline.store import RunStore
 from app.providers.llm.factory import create_idea_understanding_provider
+from app.providers.llm_budget import (
+    BoundedIdeaUnderstandingProvider,
+    LLMConcurrencyBudget,
+)
+from app.providers.search.budget import UnifiedProviderCallBudget
 from app.providers.search.factory import create_search_provider
 
 
@@ -26,15 +31,25 @@ def create_app(
     settings = config or load_config()
     store = RunStore(db_path or settings.database_path)
     store.mark_orphaned_runs_interrupted()
+    provider_budget = UnifiedProviderCallBudget(settings.max_concurrent_provider_calls)
+    llm_budget = LLMConcurrencyBudget.from_config(settings)
+    raw_interpreter = create_idea_understanding_provider(settings)
+    if settings.mode == "live" and hasattr(raw_interpreter, "attach_llm_budget"):
+        raw_interpreter.attach_llm_budget(llm_budget)
+        interpreter = raw_interpreter
+    elif settings.mode == "live" and hasattr(raw_interpreter, "extract_idea_brief"):
+        interpreter = BoundedIdeaUnderstandingProvider(raw_interpreter, llm_budget)
+    else:
+        interpreter = raw_interpreter
     runner = PipelineRunner(
         store=store,
         provider=create_search_provider(settings),
-        interpreter=create_idea_understanding_provider(settings),
+        interpreter=interpreter,
         max_concurrent_calls=settings.max_concurrent_provider_calls,
         max_follow_up_queries=settings.max_follow_up_queries,
         max_extract_sources=settings.max_extract_sources_per_run,
         max_source_text_chars=settings.max_source_text_chars,
-        provider_semaphore=asyncio.Semaphore(settings.max_concurrent_provider_calls),
+        provider_semaphore=provider_budget,
     )
 
     @asynccontextmanager
@@ -52,16 +67,20 @@ def create_app(
                 await close()
 
     app = FastAPI(
-        title="AI Startup Idea Validator â€” Agent 1",
-        version="0.1.0",
-        description="M1 Agent 1 startup idea understanding and research workflow.",
+        title="PitchCheck — AI Startup Idea Validator",
+        version="1.0.0",
+        description="Multi-agent startup idea validation and market intelligence API.",
         lifespan=lifespan,
     )
     app.state.run_store = store
     app.state.pipeline_runner = runner
     app.state.config = settings
     app.state.tasks = {}
+    app.state.active_live_orchestrations = 0
     app.state.live_submission_lock = asyncio.Lock()
+    app.state.provider_call_budget = provider_budget
+    app.state.sync_provider_semaphore = provider_budget
+    app.state.llm_concurrency_budget = llm_budget
     app.add_middleware(
         CORSMiddleware,
         allow_origins=[
@@ -70,6 +89,8 @@ def create_app(
             "http://localhost:5500",
             "http://127.0.0.1:8000",
             "http://localhost:8000",
+            "http://127.0.0.1:8011",
+            "http://localhost:8011",
         ],
         allow_credentials=False,
         allow_methods=["GET", "POST"],

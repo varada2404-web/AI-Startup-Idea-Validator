@@ -1,7 +1,10 @@
-"""Sequential Tavily Search Executor for Agent 1."""
+"""Tavily Search Executor for Agent 1 with optional bounded concurrency."""
 
 from __future__ import annotations
 
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from app.providers.tavily import (
@@ -17,6 +20,7 @@ from app.providers.tavily import (
     TavilyUnavailableError,
 )
 from app.schemas.research import (
+    ResearchQuery,
     ResearchQueryPlan,
     SearchExecutionReport,
     SearchQueryError,
@@ -25,6 +29,9 @@ from app.schemas.research import (
 
 DEFAULT_MIN_CONTENT_LENGTH = 30
 DEFAULT_MIN_RELEVANCE_SCORE = 0.15
+MIN_CONCURRENT_SEARCHES = 1
+MAX_CONCURRENT_SEARCHES = 4
+DEFAULT_MAX_CONCURRENT_SEARCHES = 1
 
 _TRACKING_QUERY_PARAMS = {
     "fbclid",
@@ -146,8 +153,35 @@ def _classify_provider_error(exc: TavilyProviderError) -> tuple[str, str]:
     return ("provider_error", "Search provider error occurred for this query.")
 
 
+def _validate_max_concurrent_searches(value: object) -> int:
+    """Validate per-run concurrency limit strictly within 1..4, rejecting booleans."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(
+            "max_concurrent_searches must be an integer between "
+            f"{MIN_CONCURRENT_SEARCHES} and {MAX_CONCURRENT_SEARCHES}."
+        )
+    if value < MIN_CONCURRENT_SEARCHES or value > MAX_CONCURRENT_SEARCHES:
+        raise ValueError(
+            "max_concurrent_searches must be between "
+            f"{MIN_CONCURRENT_SEARCHES} and {MAX_CONCURRENT_SEARCHES} (got {value})."
+        )
+    return value
+
+
+@dataclass(frozen=True)
+class _QuerySearchOutcome:
+    """Immutable per-query search outcome collected before deterministic reduction."""
+
+    index: int
+    planned_query: ResearchQuery
+    raw_items: tuple[TavilySearchItem, ...] = ()
+    provider_error: TavilyProviderError | None = None
+    fatal_error: BaseException | None = None
+    skipped: bool = False
+
+
 class SearchExecutor:
-    """Sequentially executes a ResearchQueryPlan through TavilyProvider."""
+    """Executes a ResearchQueryPlan through TavilyProvider sequentially or with bounded threads."""
 
     def __init__(
         self,
@@ -157,38 +191,107 @@ class SearchExecutor:
         search_depth: str | None = None,
         min_content_length: int = DEFAULT_MIN_CONTENT_LENGTH,
         min_relevance_score: float | None = DEFAULT_MIN_RELEVANCE_SCORE,
+        max_concurrent_searches: int = DEFAULT_MAX_CONCURRENT_SEARCHES,
     ) -> None:
         self._provider = provider or TavilyProvider()
         self._max_results_per_query = max_results_per_query
         self._search_depth = search_depth
         self._min_content_length = min_content_length
         self._min_relevance_score = min_relevance_score
+        self._max_concurrent_searches = _validate_max_concurrent_searches(
+            max_concurrent_searches
+        )
 
-    def execute(self, plan: ResearchQueryPlan) -> SearchExecutionReport:
-        """Execute all planned queries sequentially and return a validated SearchExecutionReport."""
-        # Fail fast if configuration (such as TAVILY_API_KEY) is missing or invalid.
-        self._provider.validate_config()
+    @property
+    def max_concurrent_searches(self) -> int:
+        """Configured per-run concurrency limit for planned search queries (1..4)."""
+        return self._max_concurrent_searches
 
-        total_queries = len(plan.queries)
+    def _execute_single_query(
+        self,
+        index: int,
+        planned_query: ResearchQuery,
+        stop_event: threading.Event,
+    ) -> _QuerySearchOutcome:
+        """Run one planned query without mutating any shared result collections."""
+        if stop_event.is_set():
+            return _QuerySearchOutcome(
+                index=index,
+                planned_query=planned_query,
+                skipped=True,
+            )
+
+        try:
+            raw_items = self._provider.search(
+                planned_query.query,
+                max_results=self._max_results_per_query,
+                search_depth=self._search_depth,
+            )
+        except (TavilyConfigError, TavilyAuthError) as exc:
+            # Configuration and authentication errors affect all queries; halt queued work.
+            stop_event.set()
+            return _QuerySearchOutcome(
+                index=index,
+                planned_query=planned_query,
+                fatal_error=exc,
+            )
+        except TavilyProviderError as exc:
+            return _QuerySearchOutcome(
+                index=index,
+                planned_query=planned_query,
+                provider_error=exc,
+            )
+        except BaseException as exc:
+            # Unexpected programming errors halt queued work and propagate deterministically.
+            stop_event.set()
+            return _QuerySearchOutcome(
+                index=index,
+                planned_query=planned_query,
+                fatal_error=exc,
+            )
+
+        return _QuerySearchOutcome(
+            index=index,
+            planned_query=planned_query,
+            raw_items=tuple(raw_items),
+        )
+
+    def _reduce_outcomes(
+        self,
+        outcomes: list[_QuerySearchOutcome],
+    ) -> SearchExecutionReport:
+        """Deterministically reduce indexed query outcomes in original plan order."""
+        ordered_outcomes = sorted(outcomes, key=lambda outcome: outcome.index)
+
+        for outcome in ordered_outcomes:
+            if outcome.fatal_error is not None:
+                raise outcome.fatal_error
+
+        total_queries = len(ordered_outcomes)
         successful_queries = 0
         failed_queries = 0
         total_results_retrieved = 0
         errors: list[SearchQueryError] = []
         deduplicated_sources: dict[str, SourceRecord] = {}
+        allow_demo_urls = bool(getattr(self._provider, "is_demo_provider", False))
 
-        for planned_query in plan.queries:
-            try:
-                raw_items = self._provider.search(
-                    planned_query.query,
-                    max_results=self._max_results_per_query,
-                    search_depth=self._search_depth,
-                )
-            except (TavilyConfigError, TavilyAuthError):
-                # Configuration and authentication errors affect all queries; fail fast cleanly.
-                raise
-            except TavilyProviderError as exc:
+        for outcome in ordered_outcomes:
+            planned_query = outcome.planned_query
+            if outcome.skipped:
                 failed_queries += 1
-                error_type, safe_message = _classify_provider_error(exc)
+                errors.append(
+                    SearchQueryError(
+                        query=planned_query.query,
+                        category=planned_query.category,
+                        error_type="cancelled",
+                        message="Search query was cancelled before execution.",
+                    )
+                )
+                continue
+
+            if outcome.provider_error is not None:
+                failed_queries += 1
+                error_type, safe_message = _classify_provider_error(outcome.provider_error)
                 errors.append(
                     SearchQueryError(
                         query=planned_query.query,
@@ -200,14 +303,14 @@ class SearchExecutor:
                 continue
 
             successful_queries += 1
-            total_results_retrieved += len(raw_items)
+            total_results_retrieved += len(outcome.raw_items)
 
-            for item in raw_items:
+            for item in outcome.raw_items:
                 if not _is_relevant_result(
                     item,
                     min_content_length=self._min_content_length,
                     min_relevance_score=self._min_relevance_score,
-                    allow_demo_urls=bool(getattr(self._provider, "is_demo_provider", False)),
+                    allow_demo_urls=allow_demo_urls,
                 ):
                     continue
 
@@ -271,15 +374,62 @@ class SearchExecutor:
             errors=errors,
         )
 
+    def execute(
+        self,
+        plan: ResearchQueryPlan,
+        *,
+        stop_event: threading.Event | None = None,
+    ) -> SearchExecutionReport:
+        """Execute planned queries with optional per-run bounded concurrency.
+
+        When ``max_concurrent_searches == 1`` (default), queries run strictly
+        sequentially. When ``2 <= max_concurrent_searches <= 4``, queries run in
+        a per-run ``ThreadPoolExecutor`` bounded to ``max_concurrent_searches``
+        workers, all started workers are joined before returning or raising, and
+        results are reduced deterministically in original query order.
+        """
+        # Fail fast if configuration (such as TAVILY_API_KEY) is missing or invalid.
+        self._provider.validate_config()
+
+        active_stop_event = stop_event if stop_event is not None else threading.Event()
+        if not plan.queries:
+            return self._reduce_outcomes([])
+
+        if self._max_concurrent_searches == 1:
+            outcomes: list[_QuerySearchOutcome] = []
+            for index, planned_query in enumerate(plan.queries):
+                outcome = self._execute_single_query(index, planned_query, active_stop_event)
+                if outcome.fatal_error is not None:
+                    raise outcome.fatal_error
+                outcomes.append(outcome)
+            return self._reduce_outcomes(outcomes)
+
+        # Per-run bounded executor; context exit always waits/joins all started threads.
+        with ThreadPoolExecutor(max_workers=self._max_concurrent_searches) as executor:
+            futures = [
+                executor.submit(
+                    self._execute_single_query,
+                    index,
+                    planned_query,
+                    active_stop_event,
+                )
+                for index, planned_query in enumerate(plan.queries)
+            ]
+            outcomes = [future.result() for future in futures]
+
+        return self._reduce_outcomes(outcomes)
+
 
 def execute_research_plan(
     plan: ResearchQueryPlan,
     provider: TavilyProvider | None = None,
     *,
     max_results_per_query: int = DEFAULT_TAVILY_MAX_RESULTS,
+    max_concurrent_searches: int = DEFAULT_MAX_CONCURRENT_SEARCHES,
 ) -> SearchExecutionReport:
     """Convenience function to execute a ResearchQueryPlan with SearchExecutor."""
     return SearchExecutor(
         provider=provider,
         max_results_per_query=max_results_per_query,
+        max_concurrent_searches=max_concurrent_searches,
     ).execute(plan)

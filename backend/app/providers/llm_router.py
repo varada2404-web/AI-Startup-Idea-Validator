@@ -10,6 +10,7 @@ from typing import Any, Generic, Protocol, TypeVar
 from pydantic import BaseModel, Field, ValidationError
 
 from app.providers.gemini import (
+    GeminiAuthError,
     GeminiConfigError,
     GeminiInvalidResponseError,
     GeminiProvider,
@@ -27,6 +28,11 @@ from app.providers.groq import (
     GroqRateLimitError,
     GroqTimeoutError,
     GroqUnavailableError,
+)
+from app.providers.llm_budget import (
+    LLMConcurrencyBudget,
+    LLMConcurrencyTimeoutError,
+    wrap_structured_llm_provider,
 )
 
 SchemaT = TypeVar("SchemaT", bound=BaseModel)
@@ -142,13 +148,13 @@ def parse_json_object(raw_text: str, *, schema_name: str = "schema") -> dict[str
 
 def _classify_error(exc: Exception) -> str:
     """Return a safe, secret-free error type string for metadata and error reporting."""
-    if isinstance(exc, (GeminiTimeoutError, GroqTimeoutError)):
+    if isinstance(exc, (GeminiTimeoutError, GroqTimeoutError, LLMConcurrencyTimeoutError)):
         return "timeout"
     if isinstance(exc, (GeminiRateLimitError, GroqRateLimitError)):
         return "rate_limit"
     if isinstance(exc, (GeminiConfigError, GroqConfigError)):
         return "config_error"
-    if isinstance(exc, GroqAuthError):
+    if isinstance(exc, (GeminiAuthError, GroqAuthError)):
         return "auth_error"
     if isinstance(exc, (GeminiUnavailableError, GroqUnavailableError)):
         return "unavailable"
@@ -174,6 +180,7 @@ def _is_retryable_primary_error(exc: Exception, *, fallback_on_invalid_output: b
             GeminiRateLimitError,
             GeminiUnavailableError,
             GeminiConfigError,
+            GeminiAuthError,
         ),
     ):
         return True
@@ -214,15 +221,29 @@ class LLMFallbackService:
         *,
         enable_fallback: bool = True,
         fallback_on_invalid_output: bool = True,
+        fallback_on_concurrency_timeout: bool = False,
+        llm_budget: LLMConcurrencyBudget | None = None,
     ) -> None:
-        self._primary: StructuredLLMProvider = primary_provider or GeminiProvider()
+        raw_primary: StructuredLLMProvider = primary_provider or GeminiProvider()
+        self._primary: StructuredLLMProvider = (
+            wrap_structured_llm_provider(raw_primary, llm_budget)
+            if llm_budget is not None
+            else raw_primary
+        )
         if enable_fallback:
-            self._fallback: StructuredLLMProvider | None = (
+            raw_fallback: StructuredLLMProvider = (
                 fallback_provider if fallback_provider is not None else GroqProvider()
+            )
+            self._fallback: StructuredLLMProvider | None = (
+                wrap_structured_llm_provider(raw_fallback, llm_budget)
+                if llm_budget is not None
+                else raw_fallback
             )
         else:
             self._fallback = None
         self._fallback_on_invalid_output = fallback_on_invalid_output
+        self._fallback_on_concurrency_timeout = fallback_on_concurrency_timeout
+        self._llm_budget = llm_budget
 
     def _invoke_and_validate(
         self,
@@ -282,13 +303,19 @@ class LLMFallbackService:
             )
         except (
             GeminiProviderError,
+            LLMConcurrencyTimeoutError,
             LLMInvalidOutputError,
             LLMOutputValidationError,
         ) as primary_exc:
             primary_error_type = _classify_error(primary_exc)
             attempts.append({"provider": primary_name, "error_type": primary_error_type})
 
-            if self._fallback is None or not _is_retryable_primary_error(
+            if isinstance(primary_exc, LLMConcurrencyTimeoutError):
+                if not self._fallback_on_concurrency_timeout or self._fallback is None:
+                    raise GeminiTimeoutError(
+                        "Timed out waiting for Gemini concurrency capacity."
+                    ) from primary_exc
+            elif self._fallback is None or not _is_retryable_primary_error(
                 primary_exc,
                 fallback_on_invalid_output=self._fallback_on_invalid_output,
             ):
@@ -331,7 +358,11 @@ class LLMFallbackService:
                     f"Fallback provider '{fallback_name}' returned unreadable JSON.",
                     attempts=attempts,
                 ) from fallback_json_exc
-            except (GroqProviderError, GeminiProviderError) as fallback_exc:
+            except (
+                GroqProviderError,
+                GeminiProviderError,
+                LLMConcurrencyTimeoutError,
+            ) as fallback_exc:
                 fallback_error_type = _classify_error(fallback_exc)
                 attempts.append({"provider": fallback_name, "error_type": fallback_error_type})
                 raise LLMAllProvidersFailedError(
