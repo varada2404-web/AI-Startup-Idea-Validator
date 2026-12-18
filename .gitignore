@@ -1,0 +1,32 @@
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+!**/.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyc
+*.pyo
+*.egg-info/
+dist/
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Local run data and databases
+*.sqlite
+*.sqlite3
+*.db
+run_logs/
+data/local/
+
+# Editor and operating system files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
