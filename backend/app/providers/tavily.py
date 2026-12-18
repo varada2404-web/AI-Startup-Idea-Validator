@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import os
+import threading
 from urllib.parse import urlparse
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
+
+from app.providers.search.budget import UnifiedProviderCallBudget
 
 TAVILY_SEARCH_URL = "https://api.tavily.com/search"
 DEFAULT_TAVILY_SEARCH_DEPTH = "basic"
@@ -260,3 +263,36 @@ class TavilyProvider:
             )
 
         return normalized
+
+
+class BoundedSyncSearchProvider:
+    """Thin adapter bounding synchronous Tavily calls with an app-scoped semaphore."""
+
+    def __init__(
+        self,
+        provider: TavilyProvider,
+        semaphore: threading.BoundedSemaphore | UnifiedProviderCallBudget,
+    ) -> None:
+        self._provider = provider
+        self._semaphore = semaphore
+
+    @property
+    def is_demo_provider(self) -> bool:
+        return bool(getattr(self._provider, "is_demo_provider", False))
+
+    def validate_config(self) -> None:
+        self._provider.validate_config()
+
+    def search(
+        self,
+        query: str,
+        *,
+        max_results: int | None = None,
+        search_depth: str | None = None,
+    ) -> list[TavilySearchItem]:
+        with self._semaphore:
+            return self._provider.search(
+                query,
+                max_results=max_results,
+                search_depth=search_depth,
+            )

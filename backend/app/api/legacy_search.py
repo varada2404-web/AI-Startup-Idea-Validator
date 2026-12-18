@@ -5,12 +5,15 @@ Exposes POST /api/search so other team members (Prajna's LLM extraction
 endpoint, Harshita's architecture layer) can call it over HTTP.
 """
 
+import threading
+from contextlib import nullcontext
 from functools import lru_cache
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from app.agents.web_search.legacy_tavily_agent import SearchError, TavilySearchAgent
+from app.providers.search.budget import UnifiedProviderCallBudget
 
 router = APIRouter(prefix="/api", tags=["search"])
 
@@ -30,7 +33,13 @@ def _get_agent() -> TavilySearchAgent:
     return TavilySearchAgent()
 
 
-def get_agent() -> TavilySearchAgent:
+def get_agent(request: Request) -> TavilySearchAgent:
+    config = getattr(request.app.state, "config", None)
+    if config is not None and getattr(config, "mode", "demo") == "demo":
+        raise HTTPException(
+            status_code=503,
+            detail="Legacy /api/search endpoints are disabled in DEMO mode.",
+        )
     return _get_agent()
 
 
@@ -52,21 +61,32 @@ class SingleSearchRequest(BaseModel):
 # Routes
 # ---------------------------------------------------------------------------
 
-@router.post("/search")
+@router.post("/search", deprecated=True)
 def run_market_research(
     payload: SearchRequest,
+    request: Request,
     agent: TavilySearchAgent = Depends(get_agent),  # noqa: B008
 ):
     """
-    Run structured market research for a startup idea.
-    Returns market size, competitors, target audience, trends, and risks.
+    Deprecated legacy endpoint for structured market research via TavilySearchAgent.
+    Disabled in DEMO mode; prefer POST /api/v1/orchestrator/run or /api/v1/agent1/run.
     """
+    sync_semaphore = getattr(request.app.state, "sync_provider_semaphore", None)
+    guard = (
+        sync_semaphore
+        if isinstance(sync_semaphore, (threading.BoundedSemaphore, UnifiedProviderCallBudget))
+        else nullcontext()
+    )
     try:
-        result = agent.run(payload.idea, payload.max_results)
+        with guard:
+            result = agent.run(payload.idea, payload.max_results)
     except SearchError as exc:
-        raise HTTPException(status_code=503, detail=str(exc))
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=500, detail=f"Unexpected error: {exc}")
+        raise HTTPException(
+            status_code=500,
+            detail="An unexpected error occurred during web search.",
+        ) from exc
 
     # Surface per-query errors as a warning but still return partial results
     if result.get("errors"):
@@ -75,21 +95,32 @@ def run_market_research(
     return {"status": "success", "data": result}
 
 
-@router.post("/search/single")
+@router.post("/search/single", deprecated=True)
 def run_single_search(
     payload: SingleSearchRequest,
+    request: Request,
     agent: TavilySearchAgent = Depends(get_agent),  # noqa: B008
 ):
     """
-    Run a single arbitrary Tavily search query.
-    Useful for Prajna's LLM endpoint to do ad-hoc follow-up queries.
+    Deprecated legacy endpoint for a single arbitrary Tavily search query.
+    Disabled in DEMO mode; prefer POST /api/v1/agent1/run.
     """
+    sync_semaphore = getattr(request.app.state, "sync_provider_semaphore", None)
+    guard = (
+        sync_semaphore
+        if isinstance(sync_semaphore, (threading.BoundedSemaphore, UnifiedProviderCallBudget))
+        else nullcontext()
+    )
     try:
-        results = agent.search_single(payload.query, payload.max_results)
+        with guard:
+            results = agent.search_single(payload.query, payload.max_results)
     except SearchError as exc:
-        raise HTTPException(status_code=503, detail=str(exc))
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=500, detail=f"Unexpected error: {exc}")
+        raise HTTPException(
+            status_code=500,
+            detail="An unexpected error occurred during web search.",
+        ) from exc
 
     return {"status": "success", "query": payload.query, "results": results}
 

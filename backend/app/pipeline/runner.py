@@ -15,6 +15,7 @@ from app.providers.search.base import (
     SearchResult,
     SourceExtractionProvider,
 )
+from app.providers.search.budget import UnifiedProviderCallBudget
 from app.schemas.contracts import ProgressItem, ProviderError, QueryPlanItem, ValidationRun
 from app.services.deduplication import canonicalize_url, check_source_references
 from app.services.query_planner import plan_follow_up_queries, plan_initial_queries
@@ -49,7 +50,7 @@ class PipelineRunner:
         max_follow_up_queries: int = 4,
         max_extract_sources: int = 8,
         max_source_text_chars: int = 12_000,
-        provider_semaphore: asyncio.Semaphore | None = None,
+        provider_semaphore: asyncio.Semaphore | UnifiedProviderCallBudget | None = None,
     ) -> None:
         self.store = store
         self.provider = provider

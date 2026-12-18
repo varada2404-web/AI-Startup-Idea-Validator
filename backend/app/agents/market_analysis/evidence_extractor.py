@@ -329,6 +329,15 @@ def extract_numeric_facts(
                 normalized = value * multiplier
                 if not math.isfinite(normalized):
                     continue
+                nearby_years = list(_YEAR_RE.finditer(sentence))
+                fact_year = min(nearby_years, key=lambda year_match: min(
+                    abs(year_match.start() - match.end()), abs(match.start() - year_match.end())
+                )).group(0) if nearby_years else None
+                fact_forecast = (
+                    forecast_period
+                    if fact_year and forecast_period and fact_year in forecast_period
+                    else None
+                )
                 add_fact(
                     ExtractedNumericFact(
                         metric_type=NumericMetricType.MARKET_SIZE,
@@ -337,8 +346,8 @@ def extract_numeric_facts(
                         unit=unit_name,
                         currency=currency,
                         geography=geography,
-                        year=year,
-                        forecast_period=forecast_period,
+                        year=int(fact_year) if fact_year else None,
+                        forecast_period=fact_forecast,
                         raw_excerpt=excerpt,
                     )
                 )

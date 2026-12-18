@@ -13,6 +13,7 @@ from app.agents.market_analysis import (
     ConfidenceLevel,
     EvidenceReliability,
     EvidenceType,
+    ExtractedNumericFact,
     MarketAnalysisAgent,
     MarketAnalysisRequest,
     MarketAnalysisResponse,
@@ -244,10 +245,14 @@ def _sample_llm_responses() -> dict[str, dict[str, Any]]:
 def _sample_tavily_items() -> list[TavilySearchItem]:
     return [
         TavilySearchItem(
-            title="Global Healthcare Practice Management Software Market Report 2024",
+            title=(
+                "Global Independent Clinic Healthcare Practice Management "
+                "Software Market Report 2024"
+            ),
             url="https://www.grandviewresearch.com/industry-analysis/practice-management?utm_source=test",
             content=(
-                "The global healthcare practice management software market size was valued at "
+                "The global independent clinic healthcare practice management software "
+                "market size was valued at "
                 "$15.4 billion in 2024 and is expected to grow at a CAGR of 10.8% "
                 "from 2025 to 2030."
             ),
@@ -256,10 +261,11 @@ def _sample_tavily_items() -> list[TavilySearchItem]:
             domain="grandviewresearch.com",
         ),
         TavilySearchItem(
-            title="India Clinic Management Software Market Outlook",
+            title="India Independent Clinic Healthcare Practice Management Software Market Outlook",
             url="https://www.ibef.org/industry/healthcare-india-software-report",
             content=(
-                "The India clinic management software market reached $1.2 billion in 2024 "
+                "The India independent clinic healthcare practice management software "
+                "market reached $1.2 billion in 2024 "
                 "with a projected CAGR of 14.2% from 2025 to 2030 across 1.2 million clinics."
             ),
             relevance_score=0.91,
@@ -664,12 +670,13 @@ def test_deterministic_top_down_tam_sam_som_from_evidence() -> None:
     evidence = [
         MarketEvidenceItem(
             source_id="SRC001",
-            title="Global Report",
+            title="Global SME Accounting Software Market",
             url="https://www.grandviewresearch.com/report",
             publisher="Grand View Research",
-            claim="Global market is $15.4 billion in 2024.",
+            claim="Global SME accounting software market is $15.4 billion in 2024.",
             numeric_facts=extract_numeric_facts(
-                "Global market is $15.4 billion in 2024.", target_geography="India"
+                "Global SME accounting software market is $15.4 billion in 2024.",
+                target_geography="India",
             ),
             currency="USD",
             unit="billion",
@@ -681,12 +688,13 @@ def test_deterministic_top_down_tam_sam_som_from_evidence() -> None:
         ),
         MarketEvidenceItem(
             source_id="SRC002",
-            title="India Report",
+            title="India SME Accounting Software Market",
             url="https://www.ibef.org/report",
             publisher="India Brand Equity Foundation",
-            claim="India market is $1.2 billion in 2024.",
+            claim="India SME accounting software market is $1.2 billion in 2024.",
             numeric_facts=extract_numeric_facts(
-                "India market is $1.2 billion in 2024.", target_geography="India"
+                "India SME accounting software market is $1.2 billion in 2024.",
+                target_geography="India",
             ),
             currency="USD",
             unit="billion",
@@ -709,6 +717,8 @@ def test_deterministic_top_down_tam_sam_som_from_evidence() -> None:
     assert breakdown.sam.value == 1.2
     assert breakdown.sam.unit == "billion"
     assert breakdown.sam.geography == "India"
+    assert breakdown.tam.source_ids == ["SRC001"]
+    assert breakdown.sam.source_ids == ["SRC002"]
     # SOM must stay None when no capture share is sourced
     assert breakdown.som.value is None
     assert breakdown.som.method == MarketSizingMethod.UNAVAILABLE
@@ -760,47 +770,50 @@ def test_market_sizer_detects_inconsistent_and_diverging_sources() -> None:
     evidence = [
         MarketEvidenceItem(
             source_id="SRC001",
-            title="Source A",
             url="https://a.example.com/global",
-            claim="Global market size is $2.0 billion in 2024.",
+            title="Global SME Accounting Software Market",
+            claim="Global SME accounting software market size is $2.0 billion in 2024.",
             numeric_facts=extract_numeric_facts(
-                "Global market size is $2.0 billion in 2024.", target_geography="India"
+                "Global SME accounting software market size is $2.0 billion in 2024.",
+                target_geography="India",
             ),
             currency="USD",
             unit="billion",
             geography="Global",
             evidence_type=EvidenceType.INDUSTRY_ESTIMATE,
-            reliability=EvidenceReliability.UNVERIFIED,
+            reliability=EvidenceReliability.INDUSTRY_REPORT,
             reliability_note="Unverified.",
         ),
         MarketEvidenceItem(
             source_id="SRC002",
-            title="Source B",
             url="https://b.example.com/global",
-            claim="Global market size is $6.0 billion in 2024.",
+            title="Global SME Accounting Software Market",
+            claim="Global SME accounting software market size is $6.0 billion in 2024.",
             numeric_facts=extract_numeric_facts(
-                "Global market size is $6.0 billion in 2024.", target_geography="India"
+                "Global SME accounting software market size is $6.0 billion in 2024.",
+                target_geography="India",
             ),
             currency="USD",
             unit="billion",
             geography="Global",
             evidence_type=EvidenceType.INDUSTRY_ESTIMATE,
-            reliability=EvidenceReliability.UNVERIFIED,
+            reliability=EvidenceReliability.INDUSTRY_REPORT,
             reliability_note="Unverified.",
         ),
         MarketEvidenceItem(
             source_id="SRC003",
-            title="Source C (inconsistent India figure exceeding global median)",
             url="https://c.example.com/india",
-            claim="India market size is $9.0 billion in 2024.",
+            title="India SME Accounting Software Market",
+            claim="India SME accounting software market size is $9.0 billion in 2024.",
             numeric_facts=extract_numeric_facts(
-                "India market size is $9.0 billion in 2024.", target_geography="India"
+                "India SME accounting software market size is $9.0 billion in 2024.",
+                target_geography="India",
             ),
             currency="USD",
             unit="billion",
             geography="India",
             evidence_type=EvidenceType.INDUSTRY_ESTIMATE,
-            reliability=EvidenceReliability.UNVERIFIED,
+            reliability=EvidenceReliability.INDUSTRY_REPORT,
             reliability_note="Unverified.",
         ),
     ]
@@ -814,6 +827,527 @@ def test_market_sizer_detects_inconsistent_and_diverging_sources() -> None:
     assert len(breakdown.discrepancies) >= 2
     assert any("diverge" in d.lower() for d in breakdown.discrepancies)
     assert any("exceeds" in d.lower() for d in breakdown.discrepancies)
+
+
+def _sizing_evidence(
+    source_id: str,
+    facts: list[ExtractedNumericFact],
+    *,
+    reliability: EvidenceReliability = EvidenceReliability.INDUSTRY_REPORT,
+    title: str | None = None,
+) -> MarketEvidenceItem:
+    return MarketEvidenceItem(
+        source_id=source_id,
+        title=title or (facts[0].raw_excerpt if facts else ""),
+        url=f"https://example.com/{source_id.lower()}",
+        claim="Numeric market research evidence.",
+        numeric_facts=facts,
+        evidence_type=EvidenceType.INDUSTRY_ESTIMATE,
+        reliability=reliability,
+        reliability_note="Source retrieved for market research.",
+    )
+
+
+def _market_fact(
+    value: float, geography: str | None, year: int | None = 2024
+) -> ExtractedNumericFact:
+    return ExtractedNumericFact(
+        metric_type=NumericMetricType.MARKET_SIZE,
+        value=value, normalized_value=value * 1_000_000_000, unit="billion", currency="USD",
+        geography=geography,
+        year=year,
+        raw_excerpt=(
+            f"{geography or 'Market'} SME accounting software market size "
+            f"${value} billion in {year or 'current period'}."
+        ),
+    )
+
+
+def _serviceable_share(
+    geography: str | None,
+    *,
+    year: int | None = 2024,
+    forecast_period: str | None = None,
+    excerpt: str | None = None,
+) -> ExtractedNumericFact:
+    return ExtractedNumericFact(
+        metric_type=NumericMetricType.MARKET_SHARE,
+        value=25,
+        normalized_value=0.25,
+        unit="percent",
+        currency=None,
+        geography=geography,
+        year=year,
+        forecast_period=forecast_period,
+        raw_excerpt=excerpt or (
+            f"{geography or 'Unscoped'} SME accounting software serviceable "
+            f"market share is 25 percent in {year or forecast_period}."
+        ),
+    )
+
+
+def test_unscoped_and_unverified_market_facts_cannot_drive_estimates() -> None:
+    evidence = [
+        _sizing_evidence("SRC001", [_market_fact(9.0, None)]),
+        _sizing_evidence(
+            "SRC002",
+            [_market_fact(8.0, "Global")],
+            reliability=EvidenceReliability.UNVERIFIED,
+        ),
+    ]
+    result = MarketSizer().estimate_from_evidence(evidence, target_geography="India")
+    assert result.tam.value is None
+    assert result.tam.source_ids == []
+    assert result.discrepancies
+
+
+def test_unverified_evidence_alone_cannot_drive_market_estimate() -> None:
+    result = MarketSizer().estimate_from_evidence(
+        [
+            _sizing_evidence(
+                "SRC001",
+                [_market_fact(3.0, "Global")],
+                reliability=EvidenceReliability.UNVERIFIED,
+            )
+        ],
+        target_geography="India",
+    )
+    assert result.tam.value is None
+    assert result.sam.value is None
+    assert result.som.value is None
+
+
+def test_market_size_facts_from_different_years_are_not_combined() -> None:
+    result = MarketSizer().estimate_from_evidence(
+        [_sizing_evidence("SRC001", [_market_fact(2.0, "Global", 2023)]),
+         _sizing_evidence("SRC002", [_market_fact(4.0, "Global", 2024)])],
+        target_geography="India",
+    )
+    assert result.tam.value == 4.0
+    assert result.tam.year == 2024
+    assert result.tam.source_ids == ["SRC002"]
+    assert result.sam.value is None
+
+
+def test_adoption_percentage_is_not_serviceable_market_share() -> None:
+    adoption = ExtractedNumericFact(
+        metric_type=NumericMetricType.MARKET_SHARE, value=40, normalized_value=0.4,
+        unit="percent", currency=None, geography="Global", year=2024,
+        raw_excerpt="General adoption rate is 40 percent.",
+    )
+    result = MarketSizer().estimate_from_evidence(
+        [_sizing_evidence("SRC001", [_market_fact(10.0, "Global"), adoption])],
+        target_geography="India",
+    )
+    assert result.tam.value == 10.0
+    assert result.sam.value is None
+    assert result.tam.source_ids == ["SRC001"]
+
+
+@pytest.mark.parametrize(
+    "excerpt",
+    [
+        (
+            "India SME accounting software serviceable market remains a priority; "
+            "adoption reached 40%."
+        ),
+        (
+            "India SME accounting software serviceable market remains a priority. "
+            "Adoption rate reached 40%."
+        ),
+        "India SME accounting software serviceable market remains a priority with adoption at 40%.",
+        "India SME accounting software serviceable market remains a priority at 40%.",
+        "40% of the India SME accounting software serviceable market has adopted the new tool.",
+    ],
+)
+def test_serviceability_in_another_clause_or_sentence_does_not_qualify_adoption_share(
+    excerpt: str,
+) -> None:
+    adoption = ExtractedNumericFact(
+        metric_type=NumericMetricType.MARKET_SHARE, value=40, normalized_value=0.4,
+        unit="percent", currency=None, geography="India", year=2024, raw_excerpt=excerpt,
+    )
+    result = MarketSizer().estimate_from_evidence(
+        [_sizing_evidence("SRC001", [_market_fact(10.0, "India")]),
+         _sizing_evidence("SRC002", [adoption])],
+        target_geography="India",
+    )
+    assert result.tam.value == 10.0
+    assert result.sam.value is None
+
+
+def test_percentage_explicitly_describing_serviceable_portion_is_accepted() -> None:
+    serviceable_share = ExtractedNumericFact(
+        metric_type=NumericMetricType.MARKET_SHARE, value=25, normalized_value=0.25,
+        unit="percent", currency=None, geography="India", year=2024,
+        raw_excerpt=(
+            "India SME accounting software serviceable market accounts for 25% "
+            "of the India market in 2024."
+        ),
+    )
+    result = MarketSizer().estimate_from_evidence(
+        [_sizing_evidence("SRC001", [_market_fact(10.0, "India")]),
+         _sizing_evidence("SRC002", [serviceable_share])],
+        target_geography="India",
+    )
+    assert result.sam.value == 2.5
+    assert result.sam.source_ids == ["SRC001", "SRC002"]
+
+
+@pytest.mark.parametrize(
+    ("share", "expected_sam"),
+    [
+        (_serviceable_share("India"), 2.5),
+        (_serviceable_share(None), None),
+        (_serviceable_share("Australia"), None),
+        (_serviceable_share("India", year=2023), None),
+        (_serviceable_share("India", year=2025, forecast_period="2025-2031"), None),
+    ],
+)
+def test_top_down_serviceable_share_requires_matching_scope_and_period(
+    share: ExtractedNumericFact, expected_sam: float | None,
+) -> None:
+    tam = _market_fact(10.0, "India")
+    if share.forecast_period:
+        tam = tam.model_copy(update={"year": 2025, "forecast_period": "2025-2030"})
+    result = MarketSizer().estimate_from_evidence(
+        [_sizing_evidence("SRC001", [tam]), _sizing_evidence("SRC002", [share])],
+        target_geography="India",
+    )
+    assert result.tam.value is not None
+    assert result.sam.value == expected_sam
+    if expected_sam is not None:
+        assert result.sam.source_ids == ["SRC001", "SRC002"]
+
+
+def test_bottom_up_serviceable_share_requires_matching_scope_and_period() -> None:
+    count = ExtractedNumericFact(
+        metric_type=NumericMetricType.CUSTOMER_COUNT, value=1000, normalized_value=1000,
+        unit="customers", geography="India", year=2024,
+        raw_excerpt="India SMEs have 1000 customers for accounting software in 2024.",
+    )
+    arpu = ExtractedNumericFact(
+        metric_type=NumericMetricType.SPENDING_OR_ARPU, value=100, normalized_value=1200,
+        unit="currency_per_month", currency="USD", geography="India", year=2024,
+        raw_excerpt=(
+            "India small and medium enterprises pay $100 monthly for accounting "
+            "software in 2024."
+        ),
+    )
+    for share, expected_sam in [
+        (_serviceable_share("India"), 300.0),
+        (_serviceable_share(None), None),
+        (_serviceable_share("Australia"), None),
+        (_serviceable_share("India", year=2023), None),
+    ]:
+        result = MarketSizer().estimate_from_evidence(
+            [_sizing_evidence("SRC001", [count]), _sizing_evidence("SRC002", [arpu]),
+             _sizing_evidence("SRC003", [share])],
+            target_geography="India",
+        )
+        assert result.tam.value == 1.2
+        assert result.sam.value == expected_sam
+        if expected_sam is not None:
+            assert result.sam.source_ids == ["SRC001", "SRC002", "SRC003"]
+
+
+def test_bottom_up_serviceable_share_rejects_mismatched_forecast_period() -> None:
+    count = ExtractedNumericFact(
+        metric_type=NumericMetricType.CUSTOMER_COUNT, value=1000, normalized_value=1000,
+        unit="customers", geography="India", year=2025, forecast_period="2025-2030",
+        raw_excerpt="India SMEs have 1000 customers for accounting software forecast 2025-2030.",
+    )
+    arpu = ExtractedNumericFact(
+        metric_type=NumericMetricType.SPENDING_OR_ARPU, value=100, normalized_value=1200,
+        unit="currency_per_month", currency="USD", geography="India", year=2025,
+        forecast_period="2025-2030",
+        raw_excerpt=(
+            "India small and medium enterprises pay $100 monthly for accounting "
+            "software forecast 2025-2030."
+        ),
+    )
+    share = _serviceable_share("India", year=2025, forecast_period="2025-2031")
+    result = MarketSizer().estimate_from_evidence(
+        [_sizing_evidence("SRC001", [count]), _sizing_evidence("SRC002", [arpu]),
+         _sizing_evidence("SRC003", [share])],
+        target_geography="India",
+    )
+    assert result.tam.value == 1.2
+    assert result.sam.value is None
+
+
+def test_global_share_requires_explicit_target_share_of_global_baseline() -> None:
+    global_tam = _market_fact(10.0, "Global")
+    generic_global_share = _serviceable_share("Global")
+    explicit_india_share = _serviceable_share(
+        "India",
+        excerpt=(
+            "India SME accounting software serviceable market is 25 percent "
+            "of the global market in 2024."
+        ),
+    )
+    rejected = MarketSizer().estimate_from_evidence(
+        [
+            _sizing_evidence("SRC001", [global_tam]),
+            _sizing_evidence("SRC002", [generic_global_share]),
+        ],
+        target_geography="India",
+    )
+    accepted = MarketSizer().estimate_from_evidence(
+        [
+            _sizing_evidence("SRC001", [global_tam]),
+            _sizing_evidence("SRC002", [explicit_india_share]),
+        ],
+        target_geography="India",
+    )
+    assert rejected.sam.value is None
+    assert accepted.sam.value == 2.5
+    assert accepted.sam.geography == "India"
+
+
+def test_global_share_relationship_must_be_in_the_percentage_clause() -> None:
+    separated_relationship = _serviceable_share(
+        "India",
+        excerpt=(
+            "India SME accounting software serviceable market is 25%; "
+            "another estimate describes a share of the global market."
+        ),
+    )
+    result = MarketSizer().estimate_from_evidence(
+        [_sizing_evidence("SRC001", [_market_fact(10.0, "Global")]),
+         _sizing_evidence("SRC002", [separated_relationship])],
+        target_geography="India",
+    )
+    assert result.tam.value == 10.0
+    assert result.sam.value is None
+
+
+def test_unverified_serviceable_shares_are_reported_but_never_used() -> None:
+    tam = _sizing_evidence("SRC001", [_market_fact(10.0, "India")])
+    share_a = _sizing_evidence(
+        "SRC002", [_serviceable_share("India")], reliability=EvidenceReliability.UNVERIFIED
+    )
+    share_b = _sizing_evidence(
+        "SRC003", [_serviceable_share("India")], reliability=EvidenceReliability.UNVERIFIED
+    )
+    result = MarketSizer().estimate_from_evidence([tam, share_a, share_b], target_geography="India")
+    explanations = [d for d in result.discrepancies if "UNVERIFIED market-share" in d]
+    assert result.tam.value == 10.0
+    assert result.sam.value is None
+    assert len(explanations) == 1
+    assert "SRC002" in explanations[0] and "SRC003" in explanations[0]
+
+
+def test_bottom_up_unverified_serviceable_share_is_reported_but_never_used() -> None:
+    count = ExtractedNumericFact(
+        metric_type=NumericMetricType.CUSTOMER_COUNT, value=1000, normalized_value=1000,
+        unit="customers", geography="India", year=2024,
+        raw_excerpt="India SMEs have 1000 customers for accounting software in 2024.",
+    )
+    arpu = ExtractedNumericFact(
+        metric_type=NumericMetricType.SPENDING_OR_ARPU, value=100, normalized_value=1200,
+        unit="currency_per_month", currency="USD", geography="India", year=2024,
+        raw_excerpt=(
+            "India small and medium enterprises pay $100 monthly for accounting "
+            "software in 2024."
+        ),
+    )
+    unverified_share = _sizing_evidence(
+        "SRC003", [_serviceable_share("India")], reliability=EvidenceReliability.UNVERIFIED
+    )
+    result = MarketSizer().estimate_from_evidence(
+        [_sizing_evidence("SRC001", [count]), _sizing_evidence("SRC002", [arpu]), unverified_share],
+        target_geography="India",
+    )
+    assert result.tam.value == 1.2
+    assert result.sam.value is None
+    assert len([d for d in result.discrepancies if "UNVERIFIED market-share" in d]) == 1
+    assert "SRC003" in result.discrepancies[0]
+
+
+def test_generic_business_category_cannot_join_distinct_market_definitions() -> None:
+    global_fact = ExtractedNumericFact(
+        metric_type=NumericMetricType.MARKET_SIZE, value=10, normalized_value=10_000_000_000,
+        unit="billion", currency="USD", geography="Global", year=2024,
+        raw_excerpt="Global SME business market size is $10 billion in 2024.",
+    )
+    india_fact = ExtractedNumericFact(
+        metric_type=NumericMetricType.MARKET_SIZE, value=2, normalized_value=2_000_000_000,
+        unit="billion", currency="USD", geography="India", year=2024,
+        raw_excerpt="India SME business market size is $2 billion in 2024.",
+    )
+    result = MarketSizer().estimate_from_evidence(
+        [_sizing_evidence("SRC001", [global_fact]), _sizing_evidence("SRC002", [india_fact])],
+        target_geography="India",
+    )
+    assert result.tam.value is None
+    assert result.sam.value is None
+
+
+def test_generic_category_terms_alone_produce_unavailable_market_size() -> None:
+    fact = ExtractedNumericFact(
+        metric_type=NumericMetricType.MARKET_SIZE, value=10, normalized_value=10_000_000_000,
+        unit="billion", currency="USD", geography="Global", year=2024,
+        raw_excerpt=(
+            "Global SME business industry sector solution company market size "
+            "is $10 billion in 2024."
+        ),
+    )
+    result = MarketSizer().estimate_from_evidence(
+        [_sizing_evidence("SRC001", [fact])], target_geography="India"
+    )
+    assert result.tam.value is None
+    assert result.sam.value is None
+
+
+@pytest.mark.parametrize(
+    "target_excerpt",
+    [
+        "India SME healthcare software market is $8 billion in 2024.",
+        "India enterprise customers accounting software market is $8 billion in 2024.",
+        "India SME and enterprise customers accounting software market is $8 billion in 2024.",
+        "India market report is $8 billion in 2024.",
+    ],
+)
+def test_top_down_rejects_different_or_ambiguous_market_definitions(target_excerpt: str) -> None:
+    target = ExtractedNumericFact(
+        metric_type=NumericMetricType.MARKET_SIZE, value=8, normalized_value=8_000_000_000,
+        unit="billion", currency="USD", geography="India", year=2024,
+        raw_excerpt=target_excerpt,
+    )
+    global_fact = _market_fact(10.0, "Global")
+    result = MarketSizer().estimate_from_evidence(
+        [_sizing_evidence("SRC001", [global_fact], title="Global SME Accounting Software Market"),
+         _sizing_evidence("SRC002", [target])],
+        target_geography="India",
+    )
+    assert result.tam.value == 10.0
+    assert result.sam.value is None
+
+
+def test_missing_market_definition_cannot_drive_estimate() -> None:
+    fact = ExtractedNumericFact(
+        metric_type=NumericMetricType.MARKET_SIZE, value=10, normalized_value=10_000_000_000,
+        unit="billion", currency="USD", geography="Global", year=2024,
+        raw_excerpt="Global market size is $10 billion in 2024.",
+    )
+    result = MarketSizer().estimate_from_evidence(
+        [_sizing_evidence("SRC001", [fact], title="Global Market Report")],
+        target_geography="India",
+    )
+    assert result.tam.value is None
+    assert result.discrepancies
+
+
+@pytest.mark.parametrize(
+    ("count_text", "arpu_text", "should_match"),
+    [
+        ("India small and medium enterprises have 1000 customers for accounting software in 2024.",
+         "India SMEs pay $100 monthly for accounting software in 2024.", True),
+        ("India small business has 1000 customers for accounting software in 2024.",
+         "India small businesses pay $100 monthly for accounting software in 2024.", True),
+        ("India retail businesses have 1000 customers for retail services in 2024.",
+         "India retail consumers pay $100 monthly for retail services in 2024.", False),
+        ("India healthcare providers have 1000 customers for healthcare software in 2024.",
+         "India healthcare patients pay $100 monthly for healthcare software in 2024.", False),
+        ("India enterprise customers have 1000 accounts for accounting software in 2024.",
+         "India small businesses pay $100 monthly for accounting software in 2024.", False),
+        ("India SMEs and enterprise customers have 1000 accounts for accounting software in 2024.",
+         "India SMEs pay $100 monthly for accounting software in 2024.", False),
+        ("India customers have 1000 accounts for accounting software in 2024.",
+         "India users pay $100 monthly for accounting software in 2024.", False),
+    ],
+)
+def test_bottom_up_requires_exact_normalized_segment_identity(
+    count_text: str, arpu_text: str, should_match: bool,
+) -> None:
+    count = ExtractedNumericFact(
+        metric_type=NumericMetricType.CUSTOMER_COUNT, value=1000, normalized_value=1000,
+        unit="customers", geography="India", year=2024, raw_excerpt=count_text,
+    )
+    arpu = ExtractedNumericFact(
+        metric_type=NumericMetricType.SPENDING_OR_ARPU, value=100, normalized_value=1200,
+        unit="currency_per_month", currency="USD", geography="India", year=2024,
+        raw_excerpt=arpu_text,
+    )
+    result = MarketSizer().estimate_from_evidence(
+        [_sizing_evidence("SRC001", [count]), _sizing_evidence("SRC002", [arpu])],
+        target_geography="India",
+    )
+    assert (result.tam.value is not None) is should_match
+    if should_match:
+        assert result.tam.value == 1.2
+        assert result.tam.source_ids == ["SRC001", "SRC002"]
+        assert result.som.value is None
+
+
+def test_bottom_up_needs_matching_target_geography_and_customer_segment() -> None:
+    other_geo_count = ExtractedNumericFact(
+        metric_type=NumericMetricType.CUSTOMER_COUNT, value=1000, normalized_value=1000,
+        unit="customers", geography="Australia", year=2024,
+        raw_excerpt="1000 Australia dental clinics are target customers.",
+    )
+    india_arpu = ExtractedNumericFact(
+        metric_type=NumericMetricType.SPENDING_OR_ARPU, value=100, normalized_value=1200,
+        unit="currency_per_month", currency="USD", geography="India", year=2024,
+        raw_excerpt="India hospitals spend $100 per month per hospital.",
+    )
+    result = MarketSizer().estimate_from_evidence(
+        [_sizing_evidence("SRC001", [other_geo_count]), _sizing_evidence("SRC002", [india_arpu])],
+        target_geography="India",
+    )
+    assert result.tam.value is None
+    assert result.tam.source_ids == []
+
+
+def test_incompatible_segments_are_not_multiplied_and_som_stays_unavailable() -> None:
+    count = ExtractedNumericFact(
+        metric_type=NumericMetricType.CUSTOMER_COUNT, value=1000, normalized_value=1000,
+        unit="customers", geography="India", year=2024,
+        raw_excerpt="India dental clinics have 1000 customers.",
+    )
+    arpu = ExtractedNumericFact(
+        metric_type=NumericMetricType.SPENDING_OR_ARPU, value=200, normalized_value=2400,
+        unit="currency_per_month", currency="USD", geography="India", year=2024,
+        raw_excerpt="India hospitals spend $200 per month per hospital.",
+    )
+    result = MarketSizer().estimate_from_evidence(
+        [_sizing_evidence("SRC001", [count]), _sizing_evidence("SRC002", [arpu])],
+        target_geography="India",
+    )
+    assert result.tam.value is None
+    assert result.som.value is None
+
+
+def test_unrelated_customer_count_does_not_enter_bottom_up_median() -> None:
+    sme_count = ExtractedNumericFact(
+        metric_type=NumericMetricType.CUSTOMER_COUNT, value=1000, normalized_value=1000,
+        unit="customers", geography="India", year=2024,
+        raw_excerpt="India SMEs have 1000 customers for accounting software in 2024.",
+    )
+    enterprise_count = ExtractedNumericFact(
+        metric_type=NumericMetricType.CUSTOMER_COUNT, value=10000, normalized_value=10000,
+        unit="customers", geography="India", year=2024,
+        raw_excerpt=(
+            "India enterprise customers have 10000 accounts for accounting "
+            "software in 2024."
+        ),
+    )
+    sme_arpu = ExtractedNumericFact(
+        metric_type=NumericMetricType.SPENDING_OR_ARPU, value=100, normalized_value=1200,
+        unit="currency_per_month", currency="USD", geography="India", year=2024,
+        raw_excerpt=(
+            "India small and medium enterprises pay $100 monthly for accounting "
+            "software in 2024."
+        ),
+    )
+    result = MarketSizer().estimate_from_evidence(
+        [_sizing_evidence("SRC001", [sme_count]), _sizing_evidence("SRC002", [enterprise_count]),
+         _sizing_evidence("SRC003", [sme_arpu])],
+        target_geography="India",
+    )
+    assert result.tam.value == 1.2
+    assert result.tam.source_ids == ["SRC001", "SRC003"]
 
 
 # ---------------------------------------------------------------------------

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import inspect
+import threading
+
 from app.agents.web_search.evidence_packager import EvidencePackager
 from app.agents.web_search.idea_analyzer import IdeaAnalyzer
 from app.agents.web_search.query_planner import QueryPlanner
@@ -34,6 +37,20 @@ class Agent1SearchFailedError(Agent1OrchestrationError):
         super().__init__(message)
         self.errors = errors
         self.http_status = http_status
+
+
+def _supports_explicit_kwarg(fn: object, name: str) -> bool:
+    """Return True iff callable explicitly declares a named keyword parameter."""
+    if not callable(fn):
+        return False
+    try:
+        param = inspect.signature(fn).parameters.get(name)
+    except (TypeError, ValueError):
+        return False
+    return param is not None and param.kind in (
+        inspect.Parameter.POSITIONAL_OR_KEYWORD,
+        inspect.Parameter.KEYWORD_ONLY,
+    )
 
 
 def _default_metadata() -> LLMExecutionMetadata:
@@ -81,7 +98,12 @@ class Agent1Runner:
         meta = getattr(self._query_planner, "last_execution_metadata", None) or _default_metadata()
         return plan, meta
 
-    def run(self, startup_input: StartupIdeaInput) -> Agent1RunResponse:
+    def run(
+        self,
+        startup_input: StartupIdeaInput,
+        *,
+        stop_event: threading.Event | None = None,
+    ) -> Agent1RunResponse:
         """Execute Steps 1-5 in strict order and return the validated Agent1RunResponse."""
         if not isinstance(startup_input, StartupIdeaInput):
             raise TypeError("startup_input must be a StartupIdeaInput instance.")
@@ -92,8 +114,13 @@ class Agent1Runner:
         # Step 2: Research Query Planning (Gemini primary, Groq automatic fallback)
         research_plan, plan_meta = self._run_query_planning(idea_brief)
 
-        # Step 3: Tavily Web Search Execution (sequential, max 3 results/query, deduplicated)
-        search_report = self._search_executor.execute(research_plan)
+        # Step 3: Tavily Web Search Execution (max 3 results/query, deterministic reduction)
+        if stop_event is not None and _supports_explicit_kwarg(
+            self._search_executor.execute, "stop_event"
+        ):
+            search_report = self._search_executor.execute(research_plan, stop_event=stop_event)
+        else:
+            search_report = self._search_executor.execute(research_plan)
 
         # Total search failure: every planned query failed -> raise structured error
         if search_report.total_queries > 0 and search_report.successful_queries == 0:
