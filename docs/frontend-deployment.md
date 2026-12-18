@@ -1,6 +1,10 @@
 # Frontend deployment configuration
 
-The browser frontend is deployed separately from FastAPI. It reads the public backend origin at runtime from the `PITCHCHECK_API_BASE` environment variable through the Vercel function in `frontend/api/runtime-config.js`. This value is a service URL, not a secret; provider keys must remain in Render/backend environment variables.
+The frontend supports both a same-origin Render deployment and a separately hosted Vercel frontend. `PITCHCHECK_API_BASE` is a public service origin, not a secret; provider keys must remain in Render/backend environment variables.
+
+## Same-origin Render deployment
+
+When Render serves both the frontend files and FastAPI from the same `*.onrender.com` origin, the frontend first checks the runtime configuration route. If that route returns 404, it uses the page's validated HTTPS origin as the API base. It does not fall back on runtime configuration errors such as a missing Vercel setting, a server error, or a network failure. API route prefixes are appended by the frontend, so do not include `/api/v1` or another path in the base URL.
 
 ## Vercel
 
@@ -12,7 +16,7 @@ Configure the Vercel project with:
 - **Output Directory:** `.`
 - **Environment variable:** `PITCHCHECK_API_BASE=https://<your-render-backend-origin>`
 
-Set the variable for each environment that should work: Production, Preview, and Development as applicable. Use the backend origin only, without `/api/v1` or a trailing route path. The frontend loads `/api/runtime-config` before its application module; if the setting is missing or invalid, the page displays an API configuration diagnostic instead of sending requests to the Vercel origin. Localhost development uses its current origin by default; when the static frontend and backend run on separate local ports, pass `?apiBase=http://localhost:8000` (replace the origin with the actual local backend origin). Vercel's `api/` directory provides the runtime function route without adding a frontend build step. See [Vercel's static project build settings](https://vercel.com/docs/builds/configure-a-build) and [Node.js Functions](https://vercel.com/docs/functions/runtimes/node-js).
+Set the variable for each environment that should work: Production, Preview, and Development as applicable. Use the backend origin only, without `/api/v1` or a trailing route path. The frontend loads `/api/runtime-config` before its application module; if the setting is missing or invalid, the page displays an API configuration diagnostic instead of sending requests to the Vercel origin. A Vercel runtime-config 404 is treated as a deployment error; same-origin fallback is restricted to HTTPS `*.onrender.com` deployments. Localhost development uses its current origin by default; when the static frontend and backend run on separate local ports, pass `?apiBase=http://localhost:8000` (replace the origin with the actual local backend origin). Vercel's `api/` directory provides the runtime function route without adding a frontend build step. See [Vercel's static project build settings](https://vercel.com/docs/builds/configure-a-build) and [Node.js Functions](https://vercel.com/docs/functions/runtimes/node-js).
 
 ## Render
 

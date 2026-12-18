@@ -5,10 +5,10 @@ import {
   NetworkError,
   RequestTimeoutError,
   checkHealth,
-  healthModeLabel,
   runTwoPhaseEvaluation,
 } from "./api.js";
 import { API_CONFIGURATION_ERROR, MAX_GEOGRAPHY_LENGTH, MAX_IDEA_LENGTH, MAX_TARGET_CUSTOMER_LENGTH } from "./config.js";
+import { initializeHealth as initializeHealthStatus } from "./health.js";
 import { renderFinalEvaluationReport } from "./render_report.js";
 import { renderTwoPhaseWorkspace } from "./render_workspace.js";
 import {
@@ -165,25 +165,12 @@ async function submitEvaluation(event) {
 }
 
 async function initializeHealth() {
-  if (API_CONFIGURATION_ERROR) {
-    modeBadge.textContent = "BACKEND NOT CONFIGURED";
-    modeBadge.classList.add("badge-offline");
-    modeBadge.title = API_CONFIGURATION_ERROR;
-    return;
-  }
-  try {
-    const health = await checkHealth();
-    const label = healthModeLabel(health);
-    state.health.mode = health?.mode === "DEMO" || health?.mode === "LIVE" ? health.mode : null;
-    state.health.liveResearch = typeof health?.live_research === "boolean" ? health.live_research : null;
-    modeBadge.textContent = label;
-    modeBadge.classList.toggle("badge-online", label === "LIVE RESEARCH");
-    modeBadge.classList.toggle("badge-offline", label === "API MODE UNKNOWN");
-  } catch {
-    state.health.status = "offline";
-    modeBadge.textContent = "API UNREACHABLE";
-    modeBadge.classList.add("badge-offline");
-  }
+  await initializeHealthStatus({
+    configurationError: API_CONFIGURATION_ERROR,
+    checkHealth,
+    modeBadge,
+    state,
+  });
 }
 
 form?.addEventListener("submit", submitEvaluation);
