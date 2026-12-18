@@ -60,3 +60,33 @@ Team updates and blockers are yet to be collected.
 - Progress:
 - Blockers:
 - Action Items:
+
+- ---
+
+## Date: 18 December 2026
+
+## Team Updates
+
+| Member | Progress |
+|---|---|
+| Prajna | Latest progress update pending. |
+| Varada | SWOT Agent PR #20, Competitor Failure PR #24 and README PR #21 conflict resolution pending. |
+| Harshita | PR #24 review pending. |
+| Deepak | Reviewed PRs #20, #21, #23 and #24. Created PR #28 for Sprint 3 task tracking and followed up on PR reviews and merge conflicts. |
+
+## Blockers
+
+- PR #20 has conflicts in three files and requires additional tests.
+- PR #21 has a README merge conflict.
+- PR #24 has a schema merge conflict.
+- PR #23 duplicate closure is pending.
+- PRs #25 and #28 are awaiting teammate reviews.
+- Conversational Advisor PR link is awaited.
+
+## Next Steps
+
+- Follow up on pending PR reviews.
+- Verify conflict resolution and test results.
+- Review Conversational Advisor PR.
+- Track Sprint 3 development progress.
+- Update Agile documentation regularly.
