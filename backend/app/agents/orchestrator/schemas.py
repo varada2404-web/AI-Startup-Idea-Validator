@@ -1,4 +1,4 @@
-"""Typed shared contracts for sequential Agent 1 → Agent 2 → Agent 3 → Agent 4 runs."""
+"""Typed shared contracts for sequential Agent 1 → Agent 2 → Agent 3 runs."""
 
 from __future__ import annotations
 
@@ -15,7 +15,6 @@ from app.agents.market_analysis.schemas import (
     MarketEvidenceItem,
     MarketOverview,
 )
-from app.agents.swot_risk.schemas import SWOTReport
 from app.schemas.agent1 import Agent1RunResponse
 from app.schemas.evidence import PackagedEvidence
 from app.schemas.idea import IdeaBrief
@@ -26,10 +25,10 @@ AgentOutputT = TypeVar("AgentOutputT", bound=BaseModel)
 class AgentStatus(StrEnum):
     """Lifecycle state recorded for one agent in the orchestration result."""
 
-    NOT_STARTED = "not_started"
+    IDLE = "idle"
+    WAITING = "waiting"
     RUNNING = "running"
     SUCCEEDED = "succeeded"
-    PARTIAL = "partial"
     FAILED = "failed"
     SKIPPED = "skipped"
 
@@ -46,7 +45,9 @@ class AgentName(StrEnum):
     AGENT1 = "agent1"
     AGENT2 = "agent2"
     AGENT3 = "agent3"
-    AGENT4 = "agent4"
+    SWOT_RISK = "swot_risk"
+    MVP_RECOMMENDATION = "mvp_recommendation"
+    GTM_STRATEGY = "gtm_strategy"
 
 
 class StartupSubmission(BaseModel):
@@ -100,14 +101,14 @@ class AgentError(BaseModel):
 class AgentResult(BaseModel, Generic[AgentOutputT]):
     """Typed output and status for one agent."""
 
-    status: AgentStatus = AgentStatus.NOT_STARTED
+    status: AgentStatus = AgentStatus.IDLE
     output: AgentOutputT | None = None
     errors: list[AgentError] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def validate_output_for_status(self) -> AgentResult[AgentOutputT]:
-        if self.status in {AgentStatus.SUCCEEDED, AgentStatus.PARTIAL} and self.output is None:
-            raise ValueError("succeeded and partial agent results require an output.")
+        if self.status == AgentStatus.SUCCEEDED and self.output is None:
+            raise ValueError("succeeded agent results require an output.")
         return self
 
 
@@ -119,7 +120,6 @@ class OrchestrationResponse(BaseModel):
     agent1: AgentResult[Agent1RunResponse]
     agent2: AgentResult[MarketAnalysisResponse]
     agent3: AgentResult[CompetitorReport]
-    agent4: AgentResult[SWOTReport] | None = None
     overall_status: OrchestrationStatus
 
 

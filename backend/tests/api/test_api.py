@@ -9,7 +9,7 @@ from app.main import create_app
 
 
 def test_health_and_complete_validation_flow(tmp_path) -> None:
-    app = create_app(tmp_path / "api-runs.sqlite3")
+    app = create_app(tmp_path / "api-runs.sqlite3", config=ApplicationConfig())
     with TestClient(app) as client:
         page = client.get("/", headers={"Accept": "text/html"})
         assert page.status_code == 200
@@ -56,7 +56,9 @@ def test_health_and_complete_validation_flow(tmp_path) -> None:
 
 
 def test_invalid_request_and_unknown_run_use_structured_errors(tmp_path) -> None:
-    with TestClient(create_app(tmp_path / "api-errors.sqlite3")) as client:
+    with TestClient(
+        create_app(tmp_path / "api-errors.sqlite3", config=ApplicationConfig())
+    ) as client:
         invalid = client.post("/api/v1/validations", json={"idea": "too short"})
         assert invalid.status_code == 422
         assert invalid.json()["error"]["code"] == "invalid_request"
@@ -64,6 +66,25 @@ def test_invalid_request_and_unknown_run_use_structured_errors(tmp_path) -> None
         missing = client.get("/api/v1/validations/not-a-run")
         assert missing.status_code == 404
         assert missing.json()["error"]["code"] == "run_not_found"
+
+
+def test_standalone_competitor_endpoint_keeps_idea_only_request_contract(tmp_path) -> None:
+    with TestClient(
+        create_app(tmp_path / "api-competitors.sqlite3", config=ApplicationConfig())
+    ) as client:
+        response = client.post(
+            "/api/v1/competitors",
+            json={"idea": "AI-powered inventory management for small retail businesses"},
+        )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["idea"] == "AI-powered inventory management for small retail businesses"
+    assert payload["search_queries_used"]
+    assert payload["evidence_status"] == "degraded"
+    assert payload["competitors"] == []
+    assert any("global" in query.casefold() for query in payload["search_queries_used"])
+    assert all("india" not in query.casefold() for query in payload["search_queries_used"])
 
 
 def test_live_active_run_limit_rejects_excess_without_provider_calls(tmp_path) -> None:

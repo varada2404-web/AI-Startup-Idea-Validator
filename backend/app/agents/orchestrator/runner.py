@@ -1,4 +1,4 @@
-"""Sequential orchestration for Agent 1, 2, 3, and 4 (SWOT) interfaces."""
+"""Sequential orchestration for the existing Agent 1, 2, and 3 interfaces."""
 
 from __future__ import annotations
 
@@ -20,15 +20,13 @@ from app.agents.orchestrator.schemas import (
     evidence_from_agent1,
     evidence_from_agent2,
 )
-from app.agents.swot_risk.agent import SWOTRiskAgent
-from app.agents.swot_risk.schemas import SWOTReport
 from app.agents.web_search.agent1_runner import Agent1Runner
-from app.schemas.agent1 import Agent1OverallStatus, Agent1RunResponse
+from app.schemas.agent1 import Agent1RunResponse
 from app.schemas.idea import StartupIdeaInput
 
 
 class SequentialAgentOrchestrator:
-    """Run Agent 1 → Agent 2 → Agent 3 → Agent 4 (SWOT) while preserving typed results."""
+    """Run Agent 1 → Agent 2 → Agent 3 while preserving typed results and provenance."""
 
     def __init__(
         self,
@@ -36,12 +34,10 @@ class SequentialAgentOrchestrator:
         agent1_runner: Agent1Runner,
         agent2_agent: MarketAnalysisAgent,
         agent3_agent: CompetitorDiscoveryAgent,
-        agent4_agent: SWOTRiskAgent | None = None,
     ) -> None:
         self._agent1 = agent1_runner
         self._agent2 = agent2_agent
         self._agent3 = agent3_agent
-        self._agent4 = agent4_agent
 
     async def run(
         self, submission: StartupSubmission | dict[str, object]
@@ -68,50 +64,46 @@ class SequentialAgentOrchestrator:
             agent1_result = self._failed_result(AgentName.AGENT1, exc)
             agent2_result = self._skipped_result(AgentName.AGENT2, AgentName.AGENT1)
             agent3_result = self._skipped_result(AgentName.AGENT3, AgentName.AGENT1)
-            return self._response(original, agent1_result, agent2_result, agent3_result, None)
+            return self._response(original, agent1_result, agent2_result, agent3_result)
 
-        a1_status = (
-            AgentStatus.SUCCEEDED
-            if a1_output.execution_metadata.overall_status == Agent1OverallStatus.SUCCESS
-            else AgentStatus.PARTIAL
+        # Partial/no-source research is still a completed Agent 1 execution. Keep
+        # content quality in the output metadata, not in a second status vocabulary.
+        agent1_result = AgentResult[Agent1RunResponse](
+            status=AgentStatus.SUCCEEDED, output=a1_output
         )
-        agent1_result = AgentResult[Agent1RunResponse](status=a1_status, output=a1_output)
 
-        target_customer = self._target_customer(original, a1_output)
-        a2_request = MarketAnalysisRequest(
-            idea_id=original.run_id,
-            idea=original.idea,
-            target_geography=original.target_geography,
-            target_customer=target_customer,
-            industry_hint=a1_output.idea_brief.industry,
-            business_model_hint=a1_output.idea_brief.business_model,
-        )
         try:
+            target_customer = self._target_customer(original, a1_output)
+            a2_request = MarketAnalysisRequest(
+                idea_id=original.run_id,
+                idea=original.idea,
+                target_geography=original.target_geography,
+                target_customer=target_customer,
+                industry_hint=self._clamp_hint(a1_output.idea_brief.industry),
+                business_model_hint=self._clamp_hint(a1_output.idea_brief.business_model),
+            )
             a2_output = await asyncio.to_thread(self._agent2.run, a2_request)
         except Exception as exc:
             agent2_result = self._failed_result(AgentName.AGENT2, exc)
             agent3_result = self._skipped_result(AgentName.AGENT3, AgentName.AGENT2)
             return self._response(original, agent1_result, agent2_result, agent3_result)
 
-        if a2_output.status == MarketAnalysisStatus.COMPLETED:
-            a2_status = AgentStatus.SUCCEEDED
-        elif a2_output.status == MarketAnalysisStatus.PARTIAL:
-            a2_status = AgentStatus.PARTIAL
-        else:
+        if a2_output.status == MarketAnalysisStatus.FAILED:
             # Preserve the typed failure output, but do not treat it as a usable
             # dependency for Agent 3.
-            a2_status = AgentStatus.FAILED
-        agent2_result = AgentResult(status=a2_status, output=a2_output)
-        if a2_status == AgentStatus.FAILED:
             agent3_result = self._skipped_result(AgentName.AGENT3, AgentName.AGENT2)
-            return self._response(original, agent1_result, agent2_result, agent3_result, None)
+            agent2_result = AgentResult(status=AgentStatus.FAILED, output=a2_output)
+            return self._response(original, agent1_result, agent2_result, agent3_result)
+        # A partial market report is a completed execution and remains usable by
+        # Agent 3; its quality is recorded by Agent 2's own response metadata.
+        agent2_result = AgentResult(status=AgentStatus.SUCCEEDED, output=a2_output)
 
-        context = self._build_agent3_context(original, a1_output, a2_output, target_customer)
         try:
+            context = self._build_agent3_context(original, a1_output, a2_output, target_customer)
             a3_output = await self._agent3.run(original.idea, context=context)
         except Exception as exc:
             agent3_result = self._failed_result(AgentName.AGENT3, exc)
-            return self._response(original, agent1_result, agent2_result, agent3_result, None)
+            return self._response(original, agent1_result, agent2_result, agent3_result)
 
         # The existing Agent 3 response stores provider exceptions as strings.
         # Replace those strings at the orchestration boundary before returning it.
@@ -125,49 +117,32 @@ class SequentialAgentOrchestrator:
                 )
             }
         )
-        if not a3_output.search_queries_used and a3_has_errors:
-            a3_status = AgentStatus.FAILED
-        elif a3_has_errors:
-            a3_status = AgentStatus.PARTIAL
-        else:
-            a3_status = AgentStatus.SUCCEEDED
+        a3_status = (
+            AgentStatus.FAILED
+            if not a3_output.search_queries_used and a3_has_errors
+            else AgentStatus.SUCCEEDED
+        )
         agent3_result = AgentResult[CompetitorReport](
             status=a3_status,
             output=safe_a3_output,
             errors=(
-                [self._safe_error(AgentName.AGENT3, "partial_execution")]
-                if a3_status in {AgentStatus.PARTIAL, AgentStatus.FAILED}
+                [self._safe_error(AgentName.AGENT3, "execution_failed")]
+                if a3_status == AgentStatus.FAILED
                 else []
             ),
         )
+        return self._response(original, agent1_result, agent2_result, agent3_result)
 
-        # Agent 4 — SWOT and Risk Analysis (optional, runs after Agent 3)
-        agent4_result: AgentResult[SWOTReport] | None = None
-        if self._agent4 is not None:
-            if a3_status == AgentStatus.FAILED:
-                agent4_result = self._skipped_result(AgentName.AGENT4, AgentName.AGENT3)
-            else:
-                try:
-                    a4_output = await self._agent4.run(
-                        idea=original.idea,
-                        competitor_report=safe_a3_output,
-                        market_report=a2_output,
-                    )
-                    a4_has_errors = bool(a4_output.errors)
-                    a4_status = AgentStatus.SUCCEEDED if not a4_has_errors else AgentStatus.PARTIAL
-                    agent4_result = AgentResult[SWOTReport](
-                        status=a4_status,
-                        output=a4_output,
-                        errors=(
-                            [self._safe_error(AgentName.AGENT4, "partial_execution")]
-                            if a4_status == AgentStatus.PARTIAL
-                            else []
-                        ),
-                    )
-                except Exception as exc:
-                    agent4_result = self._failed_result(AgentName.AGENT4, exc)
-
-        return self._response(original, agent1_result, agent2_result, agent3_result, agent4_result)
+    @staticmethod
+    def _clamp_hint(value: str | None, max_length: int = 160) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise TypeError("Agent 1 market hint must be a string or None.")
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        return cleaned[:max_length].strip() or None
 
     @staticmethod
     def _target_customer(
@@ -212,7 +187,6 @@ class SequentialAgentOrchestrator:
             AgentName.AGENT1: "Agent 1 could not complete. Retry using this run ID.",
             AgentName.AGENT2: "Agent 2 could not complete. Retry using this run ID.",
             AgentName.AGENT3: "Agent 3 could not complete. Retry using this run ID.",
-            AgentName.AGENT4: "Agent 4 (SWOT) could not complete. Retry using this run ID.",
         }
         safe_code = "timeout" if code == "timeout" else "agent_execution_failed"
         return AgentError(agent=agent, code=safe_code, message=messages[agent])
@@ -229,13 +203,8 @@ class SequentialAgentOrchestrator:
         dependency_label = {
             AgentName.AGENT1: "Agent 1",
             AgentName.AGENT2: "Agent 2",
-            AgentName.AGENT3: "Agent 3",
         }.get(dependency, "a required upstream agent")
-        agent_label = {
-            AgentName.AGENT2: "Agent 2",
-            AgentName.AGENT3: "Agent 3",
-            AgentName.AGENT4: "Agent 4 (SWOT)",
-        }.get(agent, str(agent))
+        agent_label = "Agent 2" if agent == AgentName.AGENT2 else "Agent 3"
         message = f"{agent_label} was skipped because {dependency_label} did not complete."
         return AgentResult(
             status=AgentStatus.SKIPPED,
@@ -254,14 +223,11 @@ class SequentialAgentOrchestrator:
         agent1: AgentResult[Agent1RunResponse],
         agent2: AgentResult,
         agent3: AgentResult,
-        agent4: AgentResult[SWOTReport] | None = None,
     ) -> OrchestrationResponse:
         if agent1.status == AgentStatus.FAILED:
             overall = OrchestrationStatus.FAILED
         elif all(
-            result.status == AgentStatus.SUCCEEDED
-            for result in [agent1, agent2, agent3]
-            + ([agent4] if agent4 is not None else [])
+            result.status == AgentStatus.SUCCEEDED for result in (agent1, agent2, agent3)
         ):
             overall = OrchestrationStatus.SUCCEEDED
         else:
@@ -272,6 +238,5 @@ class SequentialAgentOrchestrator:
             agent1=agent1,
             agent2=agent2,
             agent3=agent3,
-            agent4=agent4,
             overall_status=overall,
         )

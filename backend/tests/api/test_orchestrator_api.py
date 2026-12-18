@@ -82,7 +82,12 @@ class _FakeAgent2:
 class _FakeAgent3:
     async def run(self, idea: str, *, context=None):
         await asyncio.sleep(0)
-        return CompetitorReport(idea=idea, search_queries_used=["synthetic query"])
+        return CompetitorReport(
+            idea=idea,
+            search_queries_used=["synthetic query"],
+            evidence_status="degraded",
+            unavailable_information=["competitor_profiles"],
+        )
 
 
 def _request() -> dict[str, Any]:
@@ -123,6 +128,7 @@ def test_orchestrator_endpoint_returns_three_typed_agent_results():
     assert body["agent2"]["output"]["market_overview"]["industry"] == "Retail technology"
     assert body["agent3"]["status"] == "succeeded"
     assert body["agent3"]["output"]["idea"] == _request()["idea"]
+    assert body["agent3"]["output"]["evidence_status"] == "degraded"
 
 
 def test_orchestrator_endpoint_reports_agent1_failure_and_skips_downstream():
@@ -163,3 +169,122 @@ def test_orchestrator_endpoint_rejects_invalid_submission():
 
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "invalid_request"
+
+
+def test_orchestrator_endpoint_clamps_long_hints_without_500():
+    class _LongHintAgent1:
+        def run(self, _request):
+            base = _agent1_output()
+            return base.model_copy(
+                update={
+                    "idea_brief": base.idea_brief.model_copy(
+                        update={
+                            "industry": "Retail technology " * 15,
+                            "business_model": "Subscription SaaS " * 15,
+                        }
+                    )
+                }
+            )
+
+    seen_requests: list[Any] = []
+
+    class _CapturingAgent2:
+        def run(self, request):
+            seen_requests.append(request)
+            return _agent2_output(MarketAnalysisStatus.COMPLETED)
+
+    _install_fake_orchestrator(agent1=_LongHintAgent1(), agent2=_CapturingAgent2())
+    try:
+        response = TestClient(app).post("/api/v1/orchestrator/run", json=_request())
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["overall_status"] == "succeeded"
+    assert body["agent2"]["status"] == "succeeded"
+    assert len(seen_requests) == 1
+    assert len(seen_requests[0].industry_hint) <= 160
+    assert len(seen_requests[0].business_model_hint) <= 160
+
+
+def test_orchestrator_closes_per_request_gemini_competitor_provider_only(
+    tmp_path, monkeypatch
+):
+    from app.config.settings import ApplicationConfig
+    from app.main import create_app, get_agent1_runner, get_market_analysis_agent
+    from app.providers.llm.competitor_analysis import CompetitorAnalysisOutput
+
+    closed_llm_providers: list[object] = []
+    shared_search_close_calls = 0
+
+    class _FakeSharedSearchProvider:
+        async def search(self, query, category, round_number):
+            del query, category, round_number
+            return []
+
+        async def aclose(self):
+            nonlocal shared_search_close_calls
+            shared_search_close_calls += 1
+
+    class _FakeGeminiCompetitorProvider:
+        def __init__(self, _config):
+            self.closed = False
+
+        async def analyse(self, idea, snippets, *, context=None):
+            del idea, snippets, context
+            return CompetitorAnalysisOutput()
+
+        async def aclose(self):
+            self.closed = True
+            closed_llm_providers.append(self)
+
+    monkeypatch.setattr(
+        "app.providers.llm.competitor_analysis.GeminiCompetitorAnalysisProvider",
+        _FakeGeminiCompetitorProvider,
+    )
+    monkeypatch.setattr(
+        "app.staging_main.create_search_provider",
+        lambda _settings: _FakeSharedSearchProvider(),
+    )
+    monkeypatch.setattr(
+        "app.staging_main.create_idea_understanding_provider",
+        lambda _settings: object(),
+    )
+
+    live_config = ApplicationConfig(
+        mode="live",
+        gemini_api_key="test-gemini-key",
+        tavily_api_key="test-tavily-key",
+        gemini_model="gemini-2.5-flash",
+    )
+    live_app = create_app(tmp_path / "live-lifecycle.sqlite3", config=live_config)
+    live_app.dependency_overrides[get_agent1_runner] = lambda: _FakeAgent1()
+    live_app.dependency_overrides[get_market_analysis_agent] = lambda: _FakeAgent2()
+
+    with TestClient(live_app) as client:
+        response = client.post("/api/v1/orchestrator/run", json=_request())
+        assert response.status_code == 200
+        assert len(closed_llm_providers) == 1
+        assert closed_llm_providers[0].closed is True
+        # App-scoped search provider must remain open while app is running.
+        assert shared_search_close_calls == 0
+
+        # Under parallel Phase 1, Agent 1 failure produces a PARTIAL response (Agents 2 & 3
+        # still execute independently), and the per-request LLM provider still closes cleanly.
+        live_app.dependency_overrides[get_agent1_runner] = lambda: _FakeAgent1(
+            RuntimeError("upstream failure")
+        )
+        failed_response = client.post("/api/v1/orchestrator/run", json=_request())
+        assert failed_response.status_code == 200
+        failed_body = failed_response.json()
+        assert failed_body["agent1"]["status"] == "failed"
+        assert failed_body["agent2"]["status"] == "succeeded"
+        assert failed_body["agent3"]["status"] == "succeeded"
+        assert failed_body["overall_status"] == "partial"
+        assert len(closed_llm_providers) == 2
+        assert closed_llm_providers[1].closed is True
+        assert shared_search_close_calls == 0
+
+    # Shared app-scoped search provider closes once on app lifespan shutdown.
+    assert shared_search_close_calls == 1

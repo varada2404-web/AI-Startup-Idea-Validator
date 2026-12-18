@@ -141,7 +141,7 @@ class TavilySearchAgent:
                 include_answer=True,
             )
         except Exception as exc:
-            raise SearchError(f"Tavily search failed for query '{query}': {exc}") from exc
+            raise SearchError(f"Tavily search failed for query '{query}'.") from exc
 
         results = []
         for r in response.get("results", []):

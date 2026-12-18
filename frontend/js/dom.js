@@ -3,6 +3,8 @@
  * Never inserts untrusted strings via innerHTML.
  */
 
+import { EPISTEMIC_LABELS, TWO_PHASE_STATUS_LABELS } from "./config.js";
+
 const SAFE_URL_PROTOCOLS = new Set(["http:", "https:"]);
 
 const SCALE_MULTIPLIERS = Object.freeze({
@@ -130,4 +132,111 @@ export function appendDefinition(list, label, value, { isLink = false } = {}) {
     dd.textContent = String(value);
   }
   list.append(dd);
+}
+
+export function safeSetAttr(node, name, value) {
+  if (node && typeof node.setAttribute === "function") {
+    node.setAttribute(name, String(value));
+  }
+}
+
+export function safeAddListener(node, eventName, handler) {
+  if (node && typeof node.addEventListener === "function") {
+    node.addEventListener(eventName, handler);
+  }
+}
+
+export function statusBadgeVariant(status) {
+  if (status === "succeeded" || status === "completed" || status === "available" || status === "consistent") {
+    return "ok";
+  }
+  if (status === "partial" || status === "limited" || status === "insufficient_evidence" || status === "insufficient" || status === "needs_clarification" || status === "undetermined") {
+    return "warn";
+  }
+  if (status === "failed" || status === "unavailable" || status === "malformed" || status === "conflict" || status === "unsupported_claim") {
+    return "missing";
+  }
+  if (status === "running" || status === "active") {
+    return "user";
+  }
+  return "neutral";
+}
+
+export function statusDisplayLabel(status) {
+  if (!status) return "Unknown";
+  return TWO_PHASE_STATUS_LABELS[status] || formatLabel(status);
+}
+
+export function createEpistemicBadge(type) {
+  const key = typeof type === "string" ? type.trim() : "";
+  const label = EPISTEMIC_LABELS[key] || formatLabel(key || "inference");
+  let variant = "model";
+  if (key === "source_attributed" || key === "extracted_fact" || key === "observed_market_pricing" || key === "evidence_backed_benchmark" || key === "experimentally_validated_pricing") {
+    variant = "ok";
+  } else if (key === "derived_estimate" || key === "derived_pricing_estimate") {
+    variant = "user";
+  } else if (key === "assumption_or_hypothesis" || key === "proposed_pricing_hypothesis" || key === "proposed_experimental_threshold" || key === "insufficient_evidence") {
+    variant = "warn";
+  }
+  return createBadge(label, variant);
+}
+
+export function appendList(container, values, className = "editorial-list") {
+  if (!Array.isArray(values) || values.length === 0) return;
+  const list = el("ul", className);
+  for (const value of values) {
+    if (typeof value === "string" && value.trim()) {
+      list.append(el("li", "", value.trim()));
+    }
+  }
+  if (list.childElementCount) container.append(list);
+}
+
+export function appendField(container, label, value) {
+  if (value === null || value === undefined || value === "") return;
+  if (Array.isArray(value) && value.length === 0) return;
+  const row = el("div", "orchestration-field");
+  row.append(el("span", "orchestration-field-label", label));
+  row.append(el("span", "orchestration-field-value", Array.isArray(value) ? value.join(", ") : value));
+  container.append(row);
+}
+
+export function appendLabeledList(container, label, values, className = "editorial-list") {
+  if (!Array.isArray(values) || values.length === 0) return;
+  const wrap = el("div", "agent3-labeled-list");
+  wrap.append(el("p", "orchestration-field-label", label));
+  appendList(wrap, values, className);
+  if (wrap.childElementCount > 1) container.append(wrap);
+}
+
+export function appendEvidenceRefs(container, refs, { anchorPrefix = "eval-source-", onJump = null } = {}) {
+  if (!Array.isArray(refs) || refs.length === 0) return;
+  const row = el("div", "agent3-citation-chips");
+  for (const ref of refs) {
+    if (typeof ref === "string" && ref.trim()) {
+      const chip = createSourceRefChip(ref.trim(), anchorPrefix);
+      if (onJump) safeAddListener(chip, "click", onJump);
+      row.append(chip);
+      continue;
+    }
+    if (ref && typeof ref === "object") {
+      const targetId = ref.canonical_source_id || ref.source_id || "";
+      if (targetId) {
+        const chip = createSourceRefChip(targetId, anchorPrefix);
+        if (onJump) safeAddListener(chip, "click", onJump);
+        row.append(chip);
+      }
+      if (ref.url) {
+        row.append(createExternalLink(ref.url, ref.title || ref.url, "source-url"));
+      }
+    }
+  }
+  if (row.childElementCount) container.append(row);
+}
+
+export function formatTimestamp(isoString) {
+  if (!isoString) return "Unavailable";
+  const parsed = new Date(isoString);
+  if (Number.isNaN(parsed.getTime())) return String(isoString);
+  return parsed.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
