@@ -24,7 +24,8 @@ class ApplicationConfig(BaseModel):
     tavily_api_key: SecretStr | None = None
     gemini_model: str | None = None
     gemini_timeout_seconds: float = Field(default=30, gt=0, le=120)
-    gemini_max_output_tokens: int = Field(default=2048, ge=256, le=4096)
+    gemini_max_output_tokens: int = Field(default=2048, ge=256, le=8192)
+    competitor_analysis_max_output_tokens: int = Field(default=8192, ge=1024, le=16384)
     tavily_timeout_seconds: float = Field(default=20, gt=0, le=120)
     tavily_max_retries: int = Field(default=1, ge=0, le=2)
     tavily_max_retry_delay_seconds: float = Field(default=10, ge=0, le=30)
@@ -33,6 +34,9 @@ class ApplicationConfig(BaseModel):
     max_follow_up_queries: int = Field(default=4, ge=0, le=4)
     max_extract_sources_per_run: int = Field(default=8, ge=0, le=8)
     max_concurrent_provider_calls: int = Field(default=4, ge=1, le=4)
+    max_concurrent_gemini_calls: int = Field(default=3, ge=1, le=8)
+    max_concurrent_groq_calls: int = Field(default=2, ge=1, le=8)
+    llm_acquire_timeout_seconds: float = Field(default=30.0, gt=0, le=120)
     max_active_live_runs: int = Field(default=1, ge=1, le=8)
     max_source_text_chars: int = Field(default=12_000, ge=500, le=20_000)
     cors_allowed_origins: tuple[str, ...] = ()
@@ -73,6 +77,9 @@ def load_config(environ: dict[str, str] | None = None) -> ApplicationConfig:
             values.get("GEMINI_TIMEOUT_SECONDS", values.get("PROVIDER_TIMEOUT_SECONDS", "30"))
         ),
         gemini_max_output_tokens=int(values.get("GEMINI_MAX_OUTPUT_TOKENS", "2048")),
+        competitor_analysis_max_output_tokens=int(
+            values.get("COMPETITOR_ANALYSIS_MAX_OUTPUT_TOKENS", "8192")
+        ),
         tavily_timeout_seconds=float(values.get("TAVILY_TIMEOUT_SECONDS", "20")),
         tavily_max_retries=int(values.get("TAVILY_MAX_RETRIES", "1")),
         tavily_max_retry_delay_seconds=float(values.get("TAVILY_MAX_RETRY_DELAY_SECONDS", "10")),
@@ -81,6 +88,9 @@ def load_config(environ: dict[str, str] | None = None) -> ApplicationConfig:
         max_follow_up_queries=int(values.get("MAX_FOLLOW_UP_QUERIES", "4")),
         max_extract_sources_per_run=int(values.get("MAX_EXTRACT_SOURCES_PER_RUN", "8")),
         max_concurrent_provider_calls=int(values.get("MAX_CONCURRENT_PROVIDER_CALLS", "4")),
+        max_concurrent_gemini_calls=int(values.get("MAX_CONCURRENT_GEMINI_CALLS", "3")),
+        max_concurrent_groq_calls=int(values.get("MAX_CONCURRENT_GROQ_CALLS", "2")),
+        llm_acquire_timeout_seconds=float(values.get("LLM_ACQUIRE_TIMEOUT_SECONDS", "30")),
         max_active_live_runs=int(values.get("MAX_ACTIVE_LIVE_RUNS", "1")),
         max_source_text_chars=int(values.get("MAX_SOURCE_TEXT_CHARS", "12000")),
         cors_allowed_origins=tuple(

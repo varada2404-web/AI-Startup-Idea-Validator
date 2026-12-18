@@ -25,10 +25,10 @@ AgentOutputT = TypeVar("AgentOutputT", bound=BaseModel)
 class AgentStatus(StrEnum):
     """Lifecycle state recorded for one agent in the orchestration result."""
 
-    NOT_STARTED = "not_started"
+    IDLE = "idle"
+    WAITING = "waiting"
     RUNNING = "running"
     SUCCEEDED = "succeeded"
-    PARTIAL = "partial"
     FAILED = "failed"
     SKIPPED = "skipped"
 
@@ -45,6 +45,9 @@ class AgentName(StrEnum):
     AGENT1 = "agent1"
     AGENT2 = "agent2"
     AGENT3 = "agent3"
+    SWOT_RISK = "swot_risk"
+    MVP_RECOMMENDATION = "mvp_recommendation"
+    GTM_STRATEGY = "gtm_strategy"
 
 
 class StartupSubmission(BaseModel):
@@ -98,14 +101,14 @@ class AgentError(BaseModel):
 class AgentResult(BaseModel, Generic[AgentOutputT]):
     """Typed output and status for one agent."""
 
-    status: AgentStatus = AgentStatus.NOT_STARTED
+    status: AgentStatus = AgentStatus.IDLE
     output: AgentOutputT | None = None
     errors: list[AgentError] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def validate_output_for_status(self) -> AgentResult[AgentOutputT]:
-        if self.status in {AgentStatus.SUCCEEDED, AgentStatus.PARTIAL} and self.output is None:
-            raise ValueError("succeeded and partial agent results require an output.")
+        if self.status == AgentStatus.SUCCEEDED and self.output is None:
+            raise ValueError("succeeded agent results require an output.")
         return self
 
 

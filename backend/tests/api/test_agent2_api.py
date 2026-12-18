@@ -149,10 +149,10 @@ def _mock_responses() -> dict[str, dict[str, Any]]:
 def _mock_tavily_items() -> list[TavilySearchItem]:
     return [
         TavilySearchItem(
-            title="Global Small Business Accounting Software Market",
+            title="Global SME Accounting Software Market",
             url="https://www.statista.com/outlook/smb-accounting-global",
             content=(
-                "The global small business accounting software market reached "
+                "The global SME accounting software market reached "
                 "$18.5 billion in 2024."
             ),
             relevance_score=0.93,
