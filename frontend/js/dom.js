@@ -209,25 +209,67 @@ export function appendLabeledList(container, label, values, className = "editori
   if (wrap.childElementCount > 1) container.append(wrap);
 }
 
-export function appendEvidenceRefs(container, refs, { anchorPrefix = "eval-source-", onJump = null } = {}) {
-  if (!Array.isArray(refs) || refs.length === 0) return;
+function appendReferenceChip(row, rawId, label, resolver, anchorPrefix, onJump, kind, seenReferences) {
+  const id = typeof rawId === "string" ? rawId.trim() : "";
+  if (!id) return;
+  const targetId = typeof resolver === "function" ? resolver(id) : id;
+  if (typeof targetId !== "string" || !targetId.trim()) {
+    const unavailableKey = `unavailable:${kind}:${id}`;
+    if (seenReferences.has(unavailableKey)) return;
+    seenReferences.add(unavailableKey);
+    row.append(el("span", "source-ref-unavailable", `Unavailable evidence reference: ${id}`));
+    return;
+  }
+  const referenceKey = `${kind}:${targetId}`;
+  if (seenReferences.has(referenceKey)) return;
+  seenReferences.add(referenceKey);
+  const chip = el("a", "source-ref-chip", label || id);
+  chip.href = `#${anchorPrefix}${encodeURIComponent(targetId)}`;
+  chip.title = kind === "claim" ? `Jump to evidence claim ${id}` : `Jump to evidence source ${id}`;
+  if (onJump) safeAddListener(chip, "click", onJump);
+  row.append(chip);
+}
+
+export function appendEvidenceRefs(container, refs, {
+  anchorPrefix = "eval-source-",
+  claimAnchorPrefix = "eval-claim-",
+  onJump = null,
+  resolveSourceId = null,
+  resolveClaimId = null,
+} = {}) {
+  const isStrategicRef = refs && typeof refs === "object" && !Array.isArray(refs);
+  if ((!Array.isArray(refs) || refs.length === 0) && !isStrategicRef) return;
+  if (isStrategicRef && ![
+    refs.canonical_source_ids,
+    refs.original_source_ids,
+    refs.claim_ids,
+  ].some((ids) => Array.isArray(ids) && ids.length > 0)) return;
   const row = el("div", "agent3-citation-chips");
-  for (const ref of refs) {
-    if (typeof ref === "string" && ref.trim()) {
-      const chip = createSourceRefChip(ref.trim(), anchorPrefix);
-      if (onJump) safeAddListener(chip, "click", onJump);
-      row.append(chip);
-      continue;
+  const seenReferences = new Set();
+  if (isStrategicRef) {
+    for (const id of Array.isArray(refs.canonical_source_ids) ? refs.canonical_source_ids : []) {
+      appendReferenceChip(row, id, `Source ${id}`, resolveSourceId, anchorPrefix, onJump, "source", seenReferences);
     }
-    if (ref && typeof ref === "object") {
-      const targetId = ref.canonical_source_id || ref.source_id || "";
-      if (targetId) {
-        const chip = createSourceRefChip(targetId, anchorPrefix);
-        if (onJump) safeAddListener(chip, "click", onJump);
-        row.append(chip);
+    for (const id of Array.isArray(refs.original_source_ids) ? refs.original_source_ids : []) {
+      appendReferenceChip(row, id, `Original ${id}`, resolveSourceId, anchorPrefix, onJump, "source", seenReferences);
+    }
+    for (const id of Array.isArray(refs.claim_ids) ? refs.claim_ids : []) {
+      appendReferenceChip(row, id, `Claim ${id}`, resolveClaimId, claimAnchorPrefix, onJump, "claim", seenReferences);
+    }
+  } else {
+    for (const ref of refs) {
+      if (typeof ref === "string" && ref.trim()) {
+        appendReferenceChip(row, ref, ref.trim(), resolveSourceId, anchorPrefix, onJump, "source", seenReferences);
+        continue;
       }
-      if (ref.url) {
-        row.append(createExternalLink(ref.url, ref.title || ref.url, "source-url"));
+      if (ref && typeof ref === "object") {
+        const targetId = ref.canonical_source_id || ref.source_id || "";
+        if (targetId) {
+          appendReferenceChip(row, targetId, targetId, resolveSourceId, anchorPrefix, onJump, "source", seenReferences);
+        }
+        if (ref.url) {
+          row.append(createExternalLink(ref.url, ref.title || ref.url, "source-url"));
+        }
       }
     }
   }

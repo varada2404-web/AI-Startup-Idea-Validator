@@ -53,6 +53,39 @@ const NAV_TABS = Object.freeze([
   ["diagnostics", "Diagnostics"],
 ]);
 
+function createEvidenceResolvers(evidenceSection) {
+  const evidence = evidenceSection || {};
+  const sourceIds = new Set(
+    (Array.isArray(evidence.canonical_sources) ? evidence.canonical_sources : [])
+      .map((source) => source?.canonical_source_id || source?.source_id)
+      .filter((id) => typeof id === "string" && id),
+  );
+  const originalToCanonical = new Map();
+  const mappings = evidence.original_source_id_mappings;
+  if (mappings && typeof mappings === "object" && !Array.isArray(mappings)) {
+    for (const [originalId, canonicalId] of Object.entries(mappings)) {
+      if (typeof originalId === "string" && sourceIds.has(canonicalId)) {
+        originalToCanonical.set(originalId, canonicalId);
+      }
+    }
+  } else if (Array.isArray(mappings)) {
+    for (const mapping of mappings) {
+      if (typeof mapping?.original_source_id === "string" && sourceIds.has(mapping?.canonical_source_id)) {
+        originalToCanonical.set(mapping.original_source_id, mapping.canonical_source_id);
+      }
+    }
+  }
+  const claimIds = new Set(
+    (Array.isArray(evidence.canonical_claims) ? evidence.canonical_claims : [])
+      .map((claim) => claim?.claim_id)
+      .filter((id) => typeof id === "string" && id),
+  );
+  return {
+    resolveSourceId: (id) => sourceIds.has(id) ? id : originalToCanonical.get(id) || null,
+    resolveClaimId: (id) => claimIds.has(id) ? id : null,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // 1. Metadata Strip
 // ---------------------------------------------------------------------------
@@ -325,7 +358,7 @@ function renderCrossAgentConsistencySection(consistency, { onJumpToEvidence = nu
 // ---------------------------------------------------------------------------
 // 10. Evidence & Confidence Library
 // ---------------------------------------------------------------------------
-function renderEvidenceConfidenceSection(evidenceSection) {
+function renderEvidenceConfidenceSection(evidenceSection, evidenceOptions = {}) {
   const ec = evidenceSection || {};
   const card = el("section", "report-section-card");
   card.id = "evidence-confidence";
@@ -350,13 +383,13 @@ function renderEvidenceConfidenceSection(evidenceSection) {
     const qcBox = el("div", "tp-subcard");
     const qHead = el("div", "tp-badge-row");
     qHead.append(el("h4", "", "Qualitative Evidence Confidence Summary"));
-    if (qc.overall_level) {
-      qHead.append(createBadge(`Overall Level: ${formatLabel(qc.overall_level)}`, statusBadgeVariant(qc.overall_level === "high" ? "succeeded" : qc.overall_level === "low" ? "failed" : "partial")));
+    if (qc.level) {
+      qHead.append(createBadge(`Overall Level: ${formatLabel(qc.level)}`, statusBadgeVariant(qc.level === "high" ? "succeeded" : qc.level === "low" ? "failed" : "partial")));
     }
     qcBox.append(qHead);
-    if (qc.summary) qcBox.append(el("p", "swot-finding-detail", qc.summary));
-    appendLabeledList(qcBox, "Strength Factors", qc.strength_factors);
-    appendLabeledList(qcBox, "Downgrade / Risk Factors", qc.downgrade_factors);
+    if (qc.rationale) qcBox.append(el("p", "swot-finding-detail", qc.rationale));
+    if (qc.aggregation_note) appendField(qcBox, "Aggregation note", qc.aggregation_note);
+    appendLabeledList(qcBox, "Key limitations", qc.key_limitations);
     card.append(qcBox);
   }
 
@@ -367,9 +400,10 @@ function renderEvidenceConfidenceSection(evidenceSection) {
     for (const entry of ec.per_agent_confidence) {
       const pCard = el("div", "tp-subcard");
       pCard.append(el("h4", "", formatLabel(entry.agent || "Agent")));
-      if (entry.native_confidence) appendField(pCard, "Native Confidence", formatLabel(entry.native_confidence));
-      if (typeof entry.native_score === "number") appendField(pCard, "Native Score", formatScore(entry.native_score));
-      if (entry.rationale) pCard.append(el("p", "swot-finding-detail", entry.rationale));
+      if (entry.native_metric_name) appendField(pCard, "Native metric", entry.native_metric_name);
+      if (entry.native_value != null) appendField(pCard, "Native value", entry.native_value);
+      if (entry.scale_description) appendField(pCard, "Scale", entry.scale_description);
+      if (entry.availability) appendField(pCard, "Availability", formatLabel(entry.availability));
       grid.append(pCard);
     }
     paSub.append(grid);
@@ -400,17 +434,35 @@ function renderEvidenceConfidenceSection(evidenceSection) {
       top.append(createBadge(srcId, "user"));
       if (src.domain) top.append(createBadge(src.domain, "neutral"));
       if (src.published_date) top.append(createBadge(src.published_date, "neutral"));
-      if (typeof src.relevance_score === "number") {
-        top.append(createBadge(`Relevance ${formatScore(src.relevance_score)}`, "model"));
-      }
+      if (src.reliability) top.append(createBadge(`Reliability: ${formatLabel(src.reliability)}`, "model"));
       sCard.append(top);
       sCard.append(el("h4", "", src.title || src.url || srcId));
-      if (src.url) {
-        sCard.append(createExternalLink(src.url, src.url, "source-url"));
+      const sourceUrl = src.canonical_url || src.url;
+      if (sourceUrl) {
+        sCard.append(createExternalLink(sourceUrl, sourceUrl, "source-url"));
       }
-      if (src.snippet || src.content_snippet) {
-        sCard.append(el("p", "swot-finding-detail", src.snippet || src.content_snippet));
+      if (src.publisher) appendField(sCard, "Publisher", src.publisher);
+      if (Array.isArray(src.snippets) && src.snippets.length > 0) {
+        const snippets = src.snippets.map((snippet) => `${snippet.agent || "Source"}: ${snippet.text || ""}${snippet.is_truncated ? " (excerpt truncated)" : ""}`);
+        appendLabeledList(sCard, "Retrieved excerpts", snippets);
       }
+      if (Array.isArray(src.origins) && src.origins.length > 0) {
+        const originNotes = src.origins.map((origin) => {
+          const details = [
+            origin.agent,
+            origin.original_source_id,
+            ...(Array.isArray(origin.categories) && origin.categories.length
+              ? [`Categories: ${origin.categories.join(", ")}`]
+              : []),
+            ...(Array.isArray(origin.queries) && origin.queries.length
+              ? [`Queries: ${origin.queries.join("; ")}`]
+              : []),
+          ].filter(Boolean);
+          return details.join(" · ");
+        });
+        appendLabeledList(sCard, "Provenance", originNotes);
+      }
+      if (src.duplicate_count > 0) appendField(sCard, "Merged duplicate records", src.duplicate_count);
       if (Array.isArray(src.contributing_agents) && src.contributing_agents.length > 0) {
         appendField(sCard, "Contributing Agents", src.contributing_agents.map(formatLabel).join(", "));
       }
@@ -421,7 +473,13 @@ function renderEvidenceConfidenceSection(evidenceSection) {
   card.append(srcSub);
 
   // Original ID Mappings
-  if (Array.isArray(ec.original_source_id_mappings) && ec.original_source_id_mappings.length > 0) {
+  const mappings = ec.original_source_id_mappings;
+  const mappingEntries = mappings && typeof mappings === "object" && !Array.isArray(mappings)
+    ? Object.entries(mappings)
+    : Array.isArray(mappings)
+      ? mappings.map((mapping) => [mapping.original_source_id, mapping.canonical_source_id, mapping])
+      : [];
+  if (mappingEntries.length > 0) {
     const mapSub = el("div", "tp-subsection");
     mapSub.append(el("h4", "tp-subsection-title", "Original Source ID Mappings"));
     const wrap = el("div", "tp-table-wrap");
@@ -432,15 +490,19 @@ function renderEvidenceConfidenceSection(evidenceSection) {
     thead.append(hr);
     table.append(thead);
     const tbody = el("tbody");
-    for (const m of ec.original_source_id_mappings) {
+    for (const entry of mappingEntries) {
+      const [originalId, canonicalId, legacyMapping] = entry;
       const tr = el("tr");
       const urlCell = el("td");
-      if (m.url) urlCell.append(createExternalLink(m.url, m.url, "source-url"));
+      const origin = (sources.find((source) => source.canonical_source_id === canonicalId)?.origins || [])
+        .find((candidate) => `${candidate.agent}:${candidate.original_source_id}` === originalId);
+      const mappedUrl = legacyMapping?.url || origin?.original_url;
+      if (mappedUrl) urlCell.append(createExternalLink(mappedUrl, mappedUrl, "source-url"));
       else urlCell.textContent = "—";
       tr.append(
-        el("td", "", formatLabel(m.agent || "—")),
-        el("td", "", m.original_source_id || "—"),
-        el("td", "", m.canonical_source_id || "—"),
+        el("td", "", formatLabel(legacyMapping?.agent || origin?.agent || String(originalId || "").split(":")[0] || "—")),
+        el("td", "", legacyMapping?.original_source_id || originalId || "—"),
+        el("td", "", legacyMapping?.canonical_source_id || canonicalId || "—"),
         urlCell,
       );
       tbody.append(tr);
@@ -458,13 +520,21 @@ function renderEvidenceConfidenceSection(evidenceSection) {
     const grid = el("div", "tp-grid-two");
     for (const cl of ec.canonical_claims) {
       const cCard = el("div", "tp-subcard");
+      if (cl.claim_id) cCard.id = `eval-claim-${encodeURIComponent(cl.claim_id)}`;
       const top = el("div", "tp-badge-row");
       if (cl.claim_id) top.append(createBadge(cl.claim_id, "neutral"));
       if (cl.epistemic_type) top.append(createEpistemicBadge(cl.epistemic_type));
       cCard.append(top);
-      cCard.append(el("p", "swot-finding-text", cl.claim || cl.statement || ""));
-      appendField(cCard, "Source Excerpt", cl.source_snippet);
-      appendEvidenceRefs(cCard, cl.canonical_source_ids || cl.source_ids);
+      cCard.append(el("p", "swot-finding-text", cl.text || cl.claim || cl.statement || ""));
+      appendField(cCard, "Subject", cl.subject);
+      appendField(cCard, "Geography", cl.geography);
+      appendField(cCard, "Reporting period", cl.reporting_period);
+      if (cl.inference_basis) appendField(cCard, "Inference basis", cl.inference_basis);
+      appendLabeledList(cCard, "Assumptions", cl.assumptions);
+      if (Array.isArray(cl.supporting_excerpts) && cl.supporting_excerpts.length > 0) {
+        appendLabeledList(cCard, "Supporting excerpts", cl.supporting_excerpts.map((ref) => `${ref.source_title || ref.canonical_source_id}: ${ref.excerpt || ""}`));
+      }
+      appendEvidenceRefs(cCard, cl.canonical_source_ids || cl.source_ids, evidenceOptions);
       grid.append(cCard);
     }
     clSub.append(grid);
@@ -478,21 +548,41 @@ function renderEvidenceConfidenceSection(evidenceSection) {
     const table = el("table", "tp-table");
     const thead = el("thead");
     const hr = el("tr");
-    for (const h of ["Metric", "Value", "Unit / Currency", "Geography", "Period", "Source IDs"]) {
+    for (const h of ["Metric", "Value", "Unit / Currency", "Geography", "Period", "Evidence References", "Raw Excerpt"]) {
       hr.append(el("th", "", h));
     }
     thead.append(hr);
     table.append(thead);
     const tbody = el("tbody");
     for (const nf of ec.numeric_facts) {
+      const fact = nf.fact || nf;
       const tr = el("tr");
+      const evidenceCell = el("td");
+      const sourceRefs = [nf.canonical_source_id, nf.original_source_id].filter(
+        (id, index, values) => typeof id === "string" && id && values.indexOf(id) === index,
+      );
+      const claimRefs = typeof nf.claim_id === "string" && nf.claim_id ? [nf.claim_id] : [];
+      if (sourceRefs.length || claimRefs.length) {
+        appendEvidenceRefs(evidenceCell, {
+          canonical_source_ids: typeof nf.canonical_source_id === "string" && nf.canonical_source_id
+            ? [nf.canonical_source_id]
+            : [],
+          original_source_ids: typeof nf.original_source_id === "string" && nf.original_source_id
+            ? [nf.original_source_id]
+            : [],
+          claim_ids: claimRefs,
+        }, evidenceOptions);
+      } else {
+        evidenceCell.textContent = "No source or claim reference provided.";
+      }
       tr.append(
-        el("td", "", formatLabel(nf.metric_type || nf.label || "Metric")),
-        el("td", "", nf.value ?? "—"),
-        el("td", "", [nf.currency, nf.unit].filter(Boolean).join(" ") || "—"),
-        el("td", "", nf.geography || "—"),
-        el("td", "", nf.year || nf.period || "—"),
-        el("td", "", Array.isArray(nf.canonical_source_ids) ? nf.canonical_source_ids.join(", ") : Array.isArray(nf.source_ids) ? nf.source_ids.join(", ") : "—"),
+        el("td", "", formatLabel(fact.metric_type || fact.label || "Metric")),
+        el("td", "", fact.value ?? "—"),
+        el("td", "", [fact.currency, fact.unit].filter(Boolean).join(" ") || "—"),
+        el("td", "", fact.geography || "—"),
+        el("td", "", fact.year || fact.forecast_period || "—"),
+        evidenceCell,
+        el("td", "", fact.raw_excerpt || "—"),
       );
       tbody.append(tr);
     }
@@ -762,6 +852,7 @@ export function renderFinalEvaluationReport(
     const evCard = sectionCards.get("evidence");
     if (evCard && evCard.hidden) selectSection("evidence");
   };
+  const evidenceOptions = createEvidenceResolvers(response.evidence_and_confidence);
 
   if (navNode) {
     const navBar = el("div", "report-nav-bar");
@@ -784,11 +875,11 @@ export function renderFinalEvaluationReport(
   const ideaCard = renderIdeaResearchSection(response.idea_research, response.metadata, { onJumpToEvidence: jumpToEvidence });
   const marketCard = renderMarketAssessmentSection(response.market_assessment, { onJumpToEvidence: jumpToEvidence });
   const compCard = renderCompetitiveAssessmentSection(response.competitive_assessment, { onJumpToEvidence: jumpToEvidence });
-  const swotCard = renderSwotRiskSection(response.swot_risk_assessment, { onJumpToEvidence: jumpToEvidence });
-  const mvpCard = renderMvpSection(response.mvp_recommendation, { onJumpToEvidence: jumpToEvidence });
-  const gtmCard = renderGtmSection(response.gtm_strategy, { onJumpToEvidence: jumpToEvidence });
+  const swotCard = renderSwotRiskSection(response.swot_risk_assessment, { onJumpToEvidence: jumpToEvidence, evidenceOptions });
+  const mvpCard = renderMvpSection(response.mvp_recommendation, { onJumpToEvidence: jumpToEvidence, evidenceOptions });
+  const gtmCard = renderGtmSection(response.gtm_strategy, { onJumpToEvidence: jumpToEvidence, evidenceOptions });
   const consistencyCard = renderCrossAgentConsistencySection(response.cross_agent_consistency, { onJumpToEvidence: jumpToEvidence });
-  const evidenceCard = renderEvidenceConfidenceSection(response.evidence_and_confidence);
+  const evidenceCard = renderEvidenceConfidenceSection(response.evidence_and_confidence, evidenceOptions);
   const diagnosticsCard = renderDiagnosticsSection(response.execution_and_limitations);
 
   const orderedPairs = [
